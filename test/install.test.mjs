@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 
 import { engineReady } from '../host/engine.js'
 import { engineFailureOf } from '../host/speech.js'
-import { removeModels, removalCommand, scheduleUninstallReap } from '../host/uninstall.js'
+import { removeAudio, removeModels, removalCommand, scheduleUninstallReap } from '../host/uninstall.js'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const MANIFEST = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
@@ -182,6 +182,26 @@ async function fakeHome() {
   await writeFile(join(home, 'dsh-english-reader', 'library.json'), '{"words":[],"items":[],"folders":[],"removed":[]}')
   return { home, models }
 }
+
+test('uninstalling takes the recordings and leaves the transcripts', async () => {
+  const { home } = await fakeHome()
+  const audio = join(home, 'dsh-english-reader', 'audio')
+  const staging = join(home, 'dsh-english-reader', 'imports')
+  try {
+    await mkdir(audio, { recursive: true })
+    await mkdir(join(staging, 'abc'), { recursive: true })
+    await writeFile(join(audio, 'abc123.mp3'), 'recording')
+    await writeFile(join(staging, 'abc', 'pcm.f32'), 'samples')
+    assert.equal(removeAudio(audio, staging), true, 'the recordings are deleted')
+    assert.equal(existsSync(audio), false)
+    assert.equal(existsSync(staging), false, 'a half-received import goes with them')
+    assert.equal(existsSync(join(home, 'dsh-english-reader', 'library.json')), true,
+      'the transcript is in the library, which stays')
+    assert.equal(removeAudio(audio, staging), false, 'deleting twice is not an error')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 test('uninstalling takes the model and leaves the library', async () => {
   const { home, models } = await fakeHome()

@@ -23,6 +23,7 @@
 | 上限 | `items` 500、`words` 2000、`folders` 200（都在 `sharedState` 之外再截一次） |
 | `savedAt` | 两边取最大，永不倒退 |
 | 未知键 | `{...current, ...incoming}` 里凡不在 `merged` 的键原样带上，incoming 优先 |
+| 条目的附加字段 | `items` 按 `updatedAt` 取整条，所以 `audio`（录音文件名等）与 `sync`（每句起始毫秒）随条目一起合并，不需要在这里再列一遍 |
 
 四类条目的时间戳字段固定：对话用 `updatedAt`、词用 `addedAt`、夹子用 `createdAt`、而**归类**只看 `folderAt`。前三个回答「内容新旧」，`folderAt` 回答「最后被谁放进哪个夹子」——移动只改 `folderId` 与 `folderAt`，不动前三个。
 

@@ -53,6 +53,8 @@ export const PATHS = {
   translate: '/api-dsh-english-reader/translate',
   translateOptions: '/api-dsh-english-reader/translate/options',
   translateModels: '/api-dsh-english-reader/translate/models',
+  audio: '/api-dsh-english-reader/audio',
+  audioImport: '/api-dsh-english-reader/audio/import',
   update: '/api-dsh-english-reader/update',
 };
 
@@ -71,6 +73,33 @@ export const CACHE_LIMIT = 64;
 /** Longest mark table worth putting in a response header. */
 export const MAX_HEADER_MARKS = 6000;
 
+/**
+ * Imported audio: the original file is kept so the reader can play it back.
+ *
+ * Speech recognition needs the same audio as 16 kHz mono PCM, which the panel
+ * sends alongside; that copy is deleted once the transcript is written. Both
+ * arrive in chunks so a long file never sits in one request body.
+ */
+export const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+
+/** Longest single upload chunk; the panel sends a 4 MB slice per request. */
+export const MAX_AUDIO_CHUNK = 8 * 1024 * 1024;
+
+/** Longest audio worth transcribing on this machine, in milliseconds. */
+export const MAX_AUDIO_MS = 60 * 60 * 1000;
+
+/** Container formats the panel may hand over; the name keeps the real extension. */
+export const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac', 'webm'];
+
+/** The English-only Whisper build: smaller and more accurate than the multilingual one. */
+export const ASR_MODEL_ID = 'onnx-community/whisper-base.en';
+
+/** Quantized weights, the same trade the speech model makes. */
+export const ASR_MODEL_DTYPE = 'q8';
+
+/** What the panel tells the user the recognition model costs. */
+export const ASR_MODEL_BYTES_APPROX = 80 * 1024 * 1024;
+
 /** The DSH home the model lives under. */
 export function dshHome() {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh');
@@ -79,6 +108,16 @@ export function dshHome() {
 /** Where the model and its download cache live. */
 export function modelDir() {
   return join(dshHome(), 'dsh-english-reader', 'models');
+}
+
+/** Where imported audio files live, one per dialogue that came from audio. */
+export function audioDir() {
+  return join(dshHome(), 'dsh-english-reader', 'audio');
+}
+
+/** Where a half-received import lives until its transcript is written. */
+export function importDir() {
+  return join(dshHome(), 'dsh-english-reader', 'imports');
 }
 
 /** Where the panel's speech sources are kept: a small JSON file, readable by its owner only. */
@@ -105,4 +144,3 @@ export function storeFile() {
 
 /** Protocols a speech source may speak. Each one shapes the request differently. */
 export const PROTOCOLS = ['auto', 'openai', 'azure', 'dashscope'];
-

@@ -66,6 +66,27 @@ if (typeof URL.createObjectURL !== 'function') {
 // for convenience, so a no-op keeps layout-independent behaviour testable.
 window.Element.prototype.scrollTo = function scrollTo() {}
 window.Element.prototype.scrollIntoView = function scrollIntoView() {}
+/**
+ * The browser decodes audio; jsdom does not, so the panel gets a two-second
+ * tone at 44.1 kHz. The panel must resample it itself, which is what the tests
+ * check: a fake that already played at 16 kHz would hide that step.
+ */
+window.AudioContext = class AudioContext {
+  constructor() { this.sampleRate = 44100; this.closed = false }
+  async decodeAudioData() {
+    const samples = new Float32Array(44100 * 2)
+    for (let index = 0; index < samples.length; index += 1) samples[index] = Math.sin(index / 20) * 0.2
+    return {
+      numberOfChannels: 1, sampleRate: 44100, duration: 2,
+      getChannelData: () => samples,
+    }
+  }
+  async close() { this.closed = true }
+}
+globalThis.AudioContext = window.AudioContext
+// jsdom never loads a source, so "metadata is here" is faked: the panel waits
+// for it before seeking into a recording.
+Object.defineProperty(window.HTMLMediaElement.prototype, 'readyState', { get() { return 4 }, configurable: true })
 window.HTMLMediaElement.prototype.play = function play() { return Promise.resolve() }
 window.HTMLMediaElement.prototype.pause = function pause() {}
 window.HTMLMediaElement.prototype.load = function load() {}

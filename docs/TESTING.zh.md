@@ -84,7 +84,7 @@ bsk_inspect screenshot              # 三张：阅读页、设置卡片、我的
 
 ```bash
 npm install                 # 一次性：react / react-dom / jsdom 是 devDependencies
-timeout 300 node --test test/        # 全套，约 4 秒，155 项
+timeout 300 node --test test/        # 全套，约 6 秒，175 项
 ```
 
 单文件、单用例：
@@ -174,7 +174,7 @@ jsdom 没有排版引擎：测试只能证明元素存在，证明不了它放�
 
 ```bash
 for f in index.js client.js host/*.js worker.mjs; do node --check "$f"; done
-timeout 300 node --test test/          # 155 项全绿
+timeout 300 node --test test/          # 175 项全绿
 ```
 
 改动涉及宿主或面板结构时，再加：

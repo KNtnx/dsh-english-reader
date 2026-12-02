@@ -14,6 +14,8 @@
 | `host/speech.js` | `synthesize`、`synthesizeApi`、`cache`、`local` | 调度、缓存、本地模型状态；自带端点也在这里 |
 | `worker.mjs` | `handle`、`loadEdge`、`loadKokoro`、`toWav16`、`isEngineMissing`、`classifyEngineFailure` | 子进程：两个引擎，一行一个 JSON |
 | `host/engine.js` | `engineRoot`、`engineReady`、`engineStatus`、`startEngineInstall`、`installCommand`、`denyEngineBuilds` | 本地引擎的按需安装与状态 |
+| `host/asr.js` | `startImport`、`appendChunk`、`finishImport`、`importStatus`、`audioFile` | 导入录音的接收、排队识别与播放 |
+| `asr-worker.mjs` | `transcribe`、`wordsOf`、`recognizer` | 子进程：Whisper 把 PCM 变成文字 + 词级时间 |
 | `host/constants.js` | `MODEL_ID`、`MODEL_DTYPE`、`CACHE_LIMIT`、`LOCAL_VOICES`、`EDGE_VOICE`、`PROTOCOLS` | 模型、上限、音色、协议白名单 |
 | `host/routes.js` | `handleTts`、`handleStatus`、`handleInstall` | 路由层：参数、拒绝码、`x-er-marks` 响应头 |
 | `client.js` | `clipFor`、`speak`、`installModel` | 面板：一句一请求；本地模型轮询状态 |
@@ -30,6 +32,7 @@
 | kokoro-engine | worker 侧 Kokoro：加载、WAV 封装、环境变量 | [kokoro-engine.md](./kokoro-engine.md) |
 | clip-cache | 片段缓存 + 「上次哪个地址通了」的记忆 | [clip-cache.md](./clip-cache.md) |
 | engine-install | 按需安装本地引擎：确认、`pnpm add --ignore-scripts`、审批收尾 | [engine-install.md](./engine-install.md) |
+| asr | 导入录音：上传、Whisper 识别、词级时间与原始录音 | [asr.md](./asr.md) |
 
 ## 数据流
 
@@ -48,6 +51,17 @@ client.js  clipFor(sentence)
 
 音频以 `Response` 回去，marks 走响应头 `x-er-marks`（base64 JSON）；面板解码后交给 `10-panel/word-alignment`。
 
+反方向是另一条流水线（`asr.md`）：
+
+```
+client.js  importAudio(file)
+  ├─ AudioContext.decodeAudioData → toSamples(16 kHz 单声道) → toInt16
+  ├─ PUT /audio/import?kind=original|pcm&seq=…   原始文件 + 采样
+  ├─ POST /audio/import?id {action:'finish'}
+  └─ GET  /audio/import?id  ──► {state:'done', text, words, audio}
+                                  └─ alignSentences → 条目的 sync（每句起始毫秒）
+```
+
 本地分支还多一种结局：可选 peer 里的引擎没装（默认就是没装，见 `00-loading/bundle-manifest`）时 worker 回 `code:'engine-missing'`，`/tts` 变 503 而不是 502；面板的「下载」按钮会先走 `engine-install` 的确认与安装，装好后再回到这里下载模型。Edge 不受影响。
 
 ## 常见改动
@@ -58,6 +72,7 @@ client.js  clipFor(sentence)
 | 换本地模型或精度 | `local-model` 与 `kokoro-engine` 引用的常量 | `MODEL_BYTES_APPROX`——面板显示的就是它 |
 | 端点地址总配不对 | `custom-endpoints` 的 `endpointCandidates` / `firstThatAnswers` | 面板「验证」按钮走的 `endpointVerdict` |
 | 同一句被反复合成 | `clip-cache` 的键与 `CACHE_LIMIT` | `test/panel.playback.test.mjs`（同句只请求一次） |
+| 换识别模型 / 识别太慢 | `asr` 的 `ASR_MODEL_ID`、`ASR_MODEL_DTYPE` | `test/asr.test.mjs`；面板里写的下载大小 |
 | 本地引擎装不上 / 只要 Edge | `engine-install` 的 `installCommand` / `denyEngineBuilds`；`kokoro-js` 留在可选 peer | `test/host.test.mjs` 三条、`test/install.test.mjs` 两条 |
 | 逐词高亮错位 | `edge-engine` 的 marks 单位 + `10-panel/word-alignment` | 面板对 marks 缺失时的均分估算 |
 

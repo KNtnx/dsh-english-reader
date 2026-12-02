@@ -32,6 +32,8 @@ It handles both shapes: a hard-wrapped **article** is joined into sentences inst
 ## Features
 
 - **Two entry points**: a right-sidebar tab, or a full-width side panel (no composer in the way).
+- **Import a recording, get the text**: pick an English audio file and a local Whisper model writes the transcript into the editor, ready to save.
+- **Read along with the recording**: a dialogue that came from audio plays the real file with the sentence highlight following it, and one click jumps to a sentence; switch back to synthesized speech at any time.
 - **Sentence playback with resume**: click any sentence to start there; progress is persisted.
 - **Word-level highlight**: Edge reports **real word timestamps**, so the current word tracks the audio. The local engine estimates.
 - **Sentence translation**: a model you already configured in Harness, or a keyless service (Google, Volcengine).
@@ -140,6 +142,18 @@ Switching source (or model) re-translates and replaces the lines on screen inste
 - A lookup sends only the word you right-clicked, never the whole text.
 - API keys stay on this machine and are never sent to the browser.
 - The library, reading positions, saved words and settings stay on this machine and are not uploaded.
+- An imported recording stays on the machine that imported it, and so does the transcription (a local Whisper model, about 80 MB, downloaded once). The audio is never uploaded.
+
+## Importing a recording
+
+The editor's **Import audio** button takes mp3 / m4a / wav / ogg / flac / webm up to one hour, transcribes it
+on this machine and drops the English text into the editor, remembering where each sentence starts. The saved
+dialogue is marked **AUDIO** in the library: it plays the recording by default with the sentence following along,
+and the **Recording / Voice** switch falls back to synthesized speech whenever you want. Word highlight, lookup,
+translation and saved words work exactly as they do for a pasted dialogue.
+
+Editing the text drops those times (the recording stays), because the old alignment no longer describes it —
+importing again re-aligns it.
 
 ## Updating
 
