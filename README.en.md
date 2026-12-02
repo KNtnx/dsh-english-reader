@@ -146,7 +146,7 @@ Switching source (or model) re-translates and replaces the lines on screen inste
 
 ## Importing a recording
 
-The editor's **Import audio** button takes mp3 / m4a / wav / ogg / flac / webm up to one hour, transcribes it
+The editor's **Import audio** button takes mp3 / m4a / wav / ogg / flac / webm up to half an hour, transcribes it
 on this machine and drops the English text into the editor, remembering where each sentence starts. The saved
 dialogue is marked **AUDIO** in the library: it plays the recording by default with the sentence following along,
 and the **Recording / Voice** switch falls back to synthesized speech whenever you want. Word highlight, lookup,

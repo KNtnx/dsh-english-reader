@@ -86,7 +86,7 @@ export const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
 export const MAX_AUDIO_CHUNK = 8 * 1024 * 1024;
 
 /** Longest audio worth transcribing on this machine, in milliseconds. */
-export const MAX_AUDIO_MS = 60 * 60 * 1000;
+export const MAX_AUDIO_MS = 30 * 60 * 1000;
 
 /** Container formats the panel may hand over; the name keeps the real extension. */
 export const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac', 'webm'];
