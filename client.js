@@ -64,15 +64,6 @@ window.__ModuleLoader__.load({
       if (value.kind !== 'local') return false
       return typeof value.name === 'string' && typeof value.modelPath === 'string'
     }
-    /** Imported audio: the recording the host keeps, and the import it came from. */
-    const AUDIO_PATH = '/api-dsh-english-reader/audio'
-    const AUDIO_IMPORT = '/api-dsh-english-reader/audio/import'
-    /** One upload request's worth of bytes; the host refuses anything larger. */
-    const UPLOAD_CHUNK = 4 * 1024 * 1024
-    /** How long the panel waits between recognition polls. */
-    const IMPORT_POLL_MS = 900
-    /** The rate Whisper was trained on: the panel resamples to this before upload. */
-    const ASR_RATE = 16000
     const TRANSLATE_PATH = '/api-dsh-english-reader/translate'
     const TRANSLATE_OPTIONS = '/api-dsh-english-reader/translate/options'
     const TRANSLATE_MODELS = '/api-dsh-english-reader/translate/models'
@@ -381,23 +372,6 @@ window.__ModuleLoader__.load({
         'error.server': 'The speech service refused this sentence',
         'error.tooLong': 'This sentence is too long to synthesize',
         'error.generic': 'Could not prepare the audio',
-        'import.audio': 'Import audio',
-        'import.hint': 'A recording is transcribed on this machine; the text lands here for you to check.',
-        'import.decoding': 'Reading the recording…',
-        'import.uploading': 'Sending {pct}%',
-        'import.transcribing': 'Transcribing… {n}s',
-        'import.done': 'Transcribed {n} sentences · {clock} of audio',
-        'import.cancel': 'Stop importing',
-        'import.again': 'Import another recording',
-        'import.failed': 'Could not import this recording',
-        'import.engineMissing': 'Speech recognition needs the local engine — install it from the reading settings, then import again.',
-        'import.noSpeech': 'No English speech was found in this recording.',
-        'import.tooLong': 'This recording is longer than half an hour.',
-        'import.tooLarge': 'This file is larger than 200 MB.',
-        'import.unsupported': 'That file is not an audio format this panel can read.',
-        'library.original': 'AUDIO',
-        'play.original': 'Recording',
-        'play.tts': 'Voice',
         'retry': 'Try again',
       },
       zh: {
@@ -659,23 +633,6 @@ window.__ModuleLoader__.load({
         'error.server': '语音服务拒绝了这一句',
         'error.tooLong': '这一句太长，无法合成',
         'error.generic': '语音准备失败',
-        'import.audio': '导入音频',
-        'import.hint': '录音在本机识别；识别结果会填进下面的编辑框，供你核对。',
-        'import.decoding': '正在读取录音…',
-        'import.uploading': '上传中 {pct}%',
-        'import.transcribing': '识别中… {n} 秒',
-        'import.done': '识别完成：{n} 句 · 录音 {clock}',
-        'import.cancel': '停止导入',
-        'import.again': '再导入一段录音',
-        'import.failed': '这段录音没能导入',
-        'import.engineMissing': '语音识别需要本地引擎——先在朗读设置里安装它，再回来导入。',
-        'import.noSpeech': '这段录音里没有识别到英文。',
-        'import.tooLong': '这段录音超过半小时。',
-        'import.tooLarge': '这个文件超过 200 MB。',
-        'import.unsupported': '这个文件不是面板能读的音频格式。',
-        'library.original': '原声',
-        'play.original': '原声',
-        'play.tts': '合成',
         'retry': '重试',
       },
     }
@@ -857,147 +814,6 @@ window.__ModuleLoader__.load({
       const body = parsed === null ? first : parsed[2]
       const clean = body.replace(/\s+/g, ' ').trim()
       return clean.length > 46 ? `${clean.slice(0, 45)}…` : clean
-    }
-
-    /** Where one stored recording plays from. */
-    function audioUrl(file) {
-      return `${AUDIO_PATH}?file=${encodeURIComponent(String(file ?? ''))}`
-    }
-
-    /** An error that carries the host's code, so the panel can name the cause. */
-    function codedError(code, message) {
-      const wrapped = new Error(String(message ?? code ?? 'import failed'))
-      wrapped.code = typeof code === 'string' ? code : ''
-      return wrapped
-    }
-
-    /** Upload one chunk of an import; the host checks the order it arrives in. */
-    async function putChunk(id, kind, seq, body) {
-      const response = await fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(id)}&kind=${kind}&seq=${seq}`, { method: 'PUT', body })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok || payload.ok !== true) throw codedError(payload.code, payload.error)
-      return payload
-    }
-
-    /** Milliseconds as `3:07`, for the duration beside a library row. */
-    function formatClock(ms) {
-      const total = Math.max(0, Math.round(Number(ms) / 1000))
-      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-    }
-
-    /**
-     * Mono 16 kHz samples from whatever the browser decoded.
-     *
-     * `AudioContext({sampleRate})` is ignored by some browsers, so the rate is
-     * converted here instead of trusted: linear interpolation is plenty for
-     * speech recognition, and it keeps this a pure function a test can check.
-     * @param {Float32Array[]} channels - the decoded channels.
-     * @param {number} rate - the rate they were decoded at.
-     * @returns {Float32Array} the samples Whisper wants.
-     */
-    function toSamples(channels, rate = ASR_RATE) {
-      const list = (Array.isArray(channels) ? channels : []).filter((channel) => channel !== undefined && channel !== null)
-      const length = list[0]?.length ?? 0
-      const mono = new Float32Array(length)
-      for (const channel of list) {
-        for (let index = 0; index < length; index += 1) mono[index] += channel[index] / list.length
-      }
-      if (rate === ASR_RATE || length === 0) return mono
-      const outLength = Math.max(1, Math.round((length * ASR_RATE) / rate))
-      const out = new Float32Array(outLength)
-      const step = rate / ASR_RATE
-      for (let index = 0; index < outLength; index += 1) {
-        const at = index * step
-        const low = Math.floor(at)
-        const high = Math.min(length - 1, low + 1)
-        const frac = at - low
-        out[index] = mono[low] * (1 - frac) + mono[high] * frac
-      }
-      return out
-    }
-
-    /** Float32 → Int16, the half-size wire format the host converts back. */
-    function toInt16(samples) {
-      const out = new Int16Array(samples.length)
-      for (let index = 0; index < samples.length; index += 1) {
-        const value = Math.max(-1, Math.min(1, samples[index]))
-        out[index] = Math.round(value < 0 ? value * 0x8000 : value * 0x7fff)
-      }
-      return out
-    }
-
-    /**
-     * Move each sentence start onto the nearest pause.
-     *
-     * The recogniser's own word times are spread over a segment by length, so a
-     * sentence can start a second early or late; the pauses in the audio say
-     * where the speaker actually resumed. Two sentences never cross.
-     * @param {number[]} starts - starts from `alignSentences`, in ms.
-     * @param {number[]} pauses - pause midpoints from the host.
-     * @returns {number[]} the same list, closer to the speech.
-     */
-    function snapStarts(starts, pauses) {
-      const list = (Array.isArray(starts) ? starts : []).map((value) => Math.max(0, Math.round(Number(value) || 0)))
-      const points = (Array.isArray(pauses) ? pauses : [])
-        .filter((value) => Number.isFinite(value)).sort((left, right) => left - right)
-      if (list.length === 0 || points.length === 0) return list
-      const out = []
-      for (let index = 0; index < list.length; index += 1) {
-        let value = list[index]
-        if (index > 0) {
-          let best = value
-          let distance = 1200
-          for (const pause of points) {
-            const gap = Math.abs(pause - value)
-            if (gap < distance) { distance = gap; best = pause }
-          }
-          value = Math.max(best, out[index - 1] + 1)
-        }
-        out.push(value)
-      }
-      return out
-    }
-
-    /**
-     * When each sentence is spoken in the recording.
-     *
-     * The recogniser reports a time per word and the reader splits the text
-     * into sentences, so the two are matched word by word the way speech marks
-     * are. A text that does not line up — an edited draft, a number written
-     * differently — gets no times at all rather than times on the wrong words.
-     * @param {Array<{text: string}>} sentences - the reader's sentence list.
-     * @param {Array<{text: string, start: number, end: number}>} words - recogniser output, in ms.
-     * @returns {{starts: number[], ends: number[]}|null} the times, or null when they cannot be trusted.
-     */
-    function alignSentences(sentences, words) {
-      const list = (Array.isArray(words) ? words : [])
-        .filter((word) => word !== null && typeof word === 'object' && typeof word.text === 'string')
-      if (!Array.isArray(sentences) || sentences.length === 0 || list.length === 0) return null
-      let cursor = 0
-      const starts = []
-      const ends = []
-      for (const sentence of sentences) {
-        const wanted = wordsOf(sentence.text).map(normalizeWord).filter((word) => word !== '')
-        let first = null
-        let last = null
-        for (const token of wanted) {
-          while (cursor < list.length && normalizeWord(list[cursor].text) !== token) cursor += 1
-          if (cursor >= list.length) break
-          if (first === null) first = list[cursor]
-          last = list[cursor]
-          cursor += 1
-        }
-        if (first === null || last === null) return null
-        starts.push(Math.max(0, Math.round(Number(first.start) || 0)))
-        ends.push(Math.max(0, Math.round(Number(last.end ?? last.start) || 0)))
-      }
-      // Times must march forward and cover real audio: anything else is a
-      // misalignment, and a wrong sync is worse than none.
-      for (let index = 1; index < starts.length; index += 1) {
-        if (starts[index] <= starts[index - 1]) return null
-      }
-      if (starts[0] > 60000) return null
-      return { starts, ends }
     }
 
     /** Every non-whitespace run in a sentence, in order. */
@@ -1516,15 +1332,8 @@ function sameLibrary(left, right) {
                 : h('button', { type: 'button', className: 'er-entry-open', onClick: () => openItem(item.id) },
                   h('span', { className: 'er-entry-title' },
                     item.pinned === true ? h('span', { className: 'er-entry-pin', 'aria-hidden': true }, glyph(ICON.pin, 11)) : null,
-                    item.title || t('untitled'),
-                    item.audio === undefined || item.audio === null
-                      ? null
-                      : h('span', { className: 'er-badge', title: t('play.original') }, t('library.original'))),
-                  h('span', { className: 'er-entry-meta' },
-                    fill(t('library.position'), { n: at + 1, m: count }),
-                    item.audio === undefined || item.audio === null || !Number.isFinite(item.audio.durationMs)
-                      ? ''
-                      : ` · ${formatClock(item.audio.durationMs)}`)),
+                    item.title || t('untitled')),
+                  h('span', { className: 'er-entry-meta' }, fill(t('library.position'), { n: at + 1, m: count }))),
               h('button', {
                 type: 'button', className: `er-entry-act${item.pinned === true ? ' er-entry-act-on' : ''}`,
                 title: item.pinned === true ? t('unpin') : t('pin'),
@@ -1674,39 +1483,8 @@ function sameLibrary(left, right) {
 
   /** The editor view, split out so the panel body stays readable. */
   function renderEditor(ui) {
-    const { audioInputRef, cancelEditor, cancelImport, draft, draftDoc, draftMode, editingId, importing, importAudio, onKeyDown, pendingAudio, setDraft, setDraftMode, startReading, t } = ui
-    const importLine = importing === null ? '' : importing.phase === 'decode' ? t('import.decoding')
-      : importing.phase === 'uploading' ? t('import.uploading', { pct: importing.pct })
-        : importing.phase === 'transcribing' ? t('import.transcribing', { n: importing.seconds })
-          : importing.phase === 'error' ? importing.message
-            : t('import.done', { n: importing.sentences ?? 0, clock: formatClock(pendingAudio?.audio?.durationMs ?? 0) })
+    const { cancelEditor, draft, draftDoc, draftMode, editingId, onKeyDown, setDraft, setDraftMode, startReading, t } = ui
   return h('div', { className: 'er-editor' },
-        h('div', { className: 'er-import' },
-          h('button', {
-            type: 'button', className: 'er-cta er-cta-quiet',
-            disabled: importing !== null,
-            title: t('import.hint'), 'aria-label': t('import.audio'),
-            onClick: () => audioInputRef.current?.click(),
-            onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); audioInputRef.current?.click() } },
-          }, t('import.audio')),
-          h('input', {
-            ref: audioInputRef, type: 'file', accept: 'audio/*', className: 'er-file',
-            'aria-label': t('import.audio'),
-            onChange: (event) => {
-              const file = event.target.files?.[0] ?? null
-              // Re-picking the same file must fire again.
-              event.target.value = ''
-              if (file !== null) void importAudio(file)
-            },
-          }),
-          importing === null || importing.phase === 'done' ? null : h('span', { className: `er-import-state${importing.phase === 'error' ? ' er-import-bad' : ''}` }, importLine),
-          importing === null ? null : h('button', {
-            type: 'button', className: 'er-cta er-cta-quiet',
-            onClick: () => { cancelImport(); },
-          }, t('import.cancel')),
-          importing === null ? null : h('span', { className: 'er-progress', role: 'progressbar', 'aria-valuenow': importing.pct },
-            h('span', { className: 'er-progress-bar', style: { width: `${importing.pct}%` } })),
-          importing === null || importing.phase !== 'done' ? null : h('span', { className: 'er-import-done' }, importLine)),
         h('textarea', {
           className: 'er-textarea',
           value: draft,
@@ -1838,7 +1616,7 @@ function sameLibrary(left, right) {
 
   /** The transport block, split out so the panel body stays readable. */
   function renderTransport(ui) {
-    const { audioMode, autoNext, hasAudio, index, loop, rate, setAudioMode, setAutoNext, setLoop, setRate, status, step, t, toggle, total, translating, noticeKey, autoScroll, setAutoScroll } = ui
+    const { autoNext, index, loop, rate, setAutoNext, setLoop, setRate, status, step, t, toggle, total, translating, noticeKey, autoScroll, setAutoScroll } = ui
       const statusText = translating ? t('trans.working')
         : status === 'loading' ? t('loading')
           : total === 0 ? ''
@@ -1862,19 +1640,6 @@ function sameLibrary(left, right) {
           disabled: status === 'loading' || total === 0,
           onClick: toggle,
         }, status === 'loading' ? h('span', { className: 'er-spin' }) : glyph(status === 'playing' ? ICON.pause : ICON.play, 17)),
-        hasAudio
-          ? h('div', { className: 'er-seg er-seg-source', role: 'group', 'aria-label': t('play.original') },
-            h('button', {
-              type: 'button', className: 'er-seg-btn',
-              'aria-pressed': audioMode === 'original' ? 'true' : 'false',
-              title: t('play.original'), onClick: () => setAudioMode('original'),
-            }, t('play.original')),
-            h('button', {
-              type: 'button', className: 'er-seg-btn',
-              'aria-pressed': audioMode === 'tts' ? 'true' : 'false',
-              title: t('play.tts'), onClick: () => setAudioMode('tts'),
-            }, t('play.tts')))
-          : null,
         h('button', {
           type: 'button', className: 'er-glyph', 'aria-label': t('next'), title: t('next'),
           disabled: index + 1 >= total, onClick: () => step(1),
@@ -2982,7 +2747,6 @@ function sameLibrary(left, right) {
     stateRef, voiceFor, sentences, wordRefs,
     index, setIndex, rate, loop, autoNext, voiceA, voiceB,
     activeSource, provider, setNoticeKey, setErrorKind, refreshModel,
-    original, audioMode,
   }) {
     const audioRef = useRef(null)
     const cacheRef = useRef(new Map())
@@ -2994,21 +2758,11 @@ function sameLibrary(left, right) {
     const activeWordRef = useRef(-1)
     /** Marks and resolved start times for the clip currently loaded. */
     const timingRef = useRef(null)
-    /** What the one audio element holds: a synthesized clip, or the recording. */
-    const sourceRef = useRef({ kind: '', file: '' })
-    /** Which transport is actually playing, as opposed to which one is selected. */
-    const modeRef = useRef('tts')
-    /** The recording's sentence times, read by handlers that must not go stale. */
-    const originalRef = useRef(null)
-    /** The mode the switch asks for; read by callbacks that outlive a render. */
-    const modeWanted = useRef('tts')
     const [status, setStatus] = useState('idle')
 
     // The snapshot the handlers below read: which voice, which engine, where.
     // Assigned after every render, so a handler always sees the latest values.
     useLayoutEffect(() => {
-      originalRef.current = original ?? null
-      modeWanted.current = audioMode === 'original' ? 'original' : 'tts'
       stateRef.current = {
         index, sentences, voiceA, voiceB, provider, rate, loop, autoNext, status,
         sourceId: activeSource.hostId ?? '',
@@ -3131,8 +2885,8 @@ function sameLibrary(left, right) {
       activeWordRef.current = position
     }, [])
 
-    /** Speak one sentence with the engine and keep the position in sync with it. */
-    const ttsAt = useCallback(async (target) => {
+    /** Speak one sentence and keep the position in sync with it. */
+    const playAt = useCallback(async (target) => {
       const list = stateRef.current.sentences
       if (list.length === 0) return
       const next = Math.max(0, Math.min(target, list.length - 1))
@@ -3141,8 +2895,6 @@ function sameLibrary(left, right) {
       stateRef.current.index = next
       setNoticeKey('')
       const token = (tokenRef.current += 1)
-      modeRef.current = 'tts'
-      sourceRef.current = { kind: 'tts', file: '' }
       setStatus('loading')
       setErrorKind('')
       if (stateRef.current.provider === 'local') void refreshModel()
@@ -3156,8 +2908,6 @@ function sameLibrary(left, right) {
           words: wordsOf(list[next].text),
           marks: clip.marks ?? [],
           times: null,
-          offsetMs: 0,
-          spanMs: 0,
         }
         applyWord(-1)
         audio.src = clip.url
@@ -3201,71 +2951,6 @@ function sameLibrary(left, right) {
       }
     }, [clipFor, prefetch, refreshModel])
 
-    /**
-     * Play one sentence of the imported recording, seeking to its time.
-     *
-     * The recording is one long file, so the sentence is a position inside it
-     * rather than a clip: the element keeps playing and the position advances
-     * when the media clock crosses the next sentence's start.
-     */
-    const startOriginal = useCallback(async (target) => {
-      const list = stateRef.current.sentences
-      const info = originalRef.current
-      if (list.length === 0 || info === null) return
-      const audio = audioRef.current
-      if (audio === null) return
-      const next = Math.max(0, Math.min(target, list.length - 1))
-      const startMs = Math.max(0, Number(info.starts?.[next] ?? 0))
-      const endMs = Math.max(startMs + 200, Number(info.ends?.[next] ?? startMs + 1200))
-      audio.pause()
-      const token = (tokenRef.current += 1)
-      modeRef.current = 'original'
-      setIndex(next)
-      stateRef.current.index = next
-      setNoticeKey('')
-      setErrorKind('')
-      setStatus('loading')
-      try {
-        const wanted = audioUrl(info.file)
-        if (sourceRef.current.kind !== 'original' || sourceRef.current.file !== info.file) {
-          audio.src = wanted
-          sourceRef.current = { kind: 'original', file: info.file }
-        }
-        // Seeking before the file has metadata is ignored, so wait for it once.
-        if (audio.readyState < 1) {
-          await new Promise((resolve) => {
-            const done = () => { audio.removeEventListener('loadedmetadata', done); resolve() }
-            audio.addEventListener('loadedmetadata', done)
-            setTimeout(done, 4000)
-          })
-        }
-        if (token !== tokenRef.current) return
-        audio.currentTime = startMs / 1000
-        audio.playbackRate = stateRef.current.rate
-        timingRef.current = {
-          words: wordsOf(list[next].text),
-          marks: [],
-          times: null,
-          offsetMs: startMs,
-          spanMs: endMs - startMs,
-        }
-        applyWord(-1)
-        await audio.play()
-        if (token !== tokenRef.current) return
-        setStatus('playing')
-      } catch {
-        if (token !== tokenRef.current) return
-        setStatus('idle')
-        setErrorKind('audio')
-      }
-    }, [applyWord])
-
-    /** Play a sentence with whichever transport the reader selected. */
-    const startAt = useCallback((target) => {
-      if (modeWanted.current === 'original' && originalRef.current !== null) return startOriginal(target)
-      return ttsAt(target)
-    }, [startOriginal, ttsAt])
-
     const toggle = useCallback(() => {
       const audio = audioRef.current
       if (audio === null) return
@@ -3277,13 +2962,13 @@ function sameLibrary(left, right) {
       }
       if (live.status === 'paused' && audio.src !== '') {
         audio.playbackRate = live.rate
-        void audio.play().then(() => setStatus('playing')).catch(() => { void startAt(live.index) })
+        void audio.play().then(() => setStatus('playing')).catch(() => { void playAt(live.index) })
         return
       }
-      void startAt(live.status === 'done' ? 0 : live.index)
-    }, [startAt])
+      void playAt(live.status === 'done' ? 0 : live.index)
+    }, [playAt])
 
-    const step = useCallback((delta) => { void startAt(stateRef.current.index + delta) }, [startAt])
+    const step = useCallback((delta) => { void playAt(stateRef.current.index + delta) }, [playAt])
 
 
     // The audio element is mounted for the panel's whole life, so these
@@ -3293,12 +2978,10 @@ function sameLibrary(left, right) {
       if (audio === null) return undefined
       const onEnded = () => {
         const live = stateRef.current
-        // The recording is one file: reaching its end finishes the dialogue.
-        if (modeRef.current === 'original') { setStatus('done'); return }
-        if (live.loop) { void ttsAt(live.index); return }
+        if (live.loop) { void playAt(live.index); return }
         // Continuous playback is a choice: with it off a sentence ends and stops.
         if (live.autoNext === false) { setStatus('done'); setNoticeKey('stopped'); return }
-        if (live.index + 1 < live.sentences.length) { void ttsAt(live.index + 1); return }
+        if (live.index + 1 < live.sentences.length) { void playAt(live.index + 1); return }
         setStatus('done')
       }
       const onError = () => { setErrorKind('generic'); setStatus('error') }
@@ -3308,7 +2991,7 @@ function sameLibrary(left, right) {
         audio.removeEventListener('ended', onEnded)
         audio.removeEventListener('error', onError)
       }
-    }, [ttsAt])
+    }, [playAt])
 
     useEffect(() => {
       if (audioRef.current !== null) audioRef.current.playbackRate = rate
@@ -3324,13 +3007,10 @@ function sameLibrary(left, right) {
         const timing = timingRef.current
         if (timing !== null && timing.words.length > 0) {
           if (timing.times === null) {
-            // A recording has no marks: the sentence's own span is the clip.
-            const known = timing.spanMs > 0
-              ? timing.spanMs
-              : Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 0
+            const known = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 0
             timing.times = buildTimings(timing.words, timing.marks, known)
           }
-          const now = audio.currentTime * 1000 - (timing.offsetMs ?? 0)
+          const now = audio.currentTime * 1000
           let active = -1
           for (let position = 0; position < timing.times.length; position += 1) {
             if (timing.times[position] <= now + 24) active = position
@@ -3343,58 +3023,6 @@ function sameLibrary(left, right) {
       frame = requestAnimationFrame(tick)
       return () => cancelAnimationFrame(frame)
     }, [status, index, applyWord])
-
-    /**
-     * Advance the sentence when the recording plays past it.
-     *
-     * One file carries every sentence, so nothing ends on its own: the media
-     * clock is compared with the next sentence's start. Loop replays the
-     * sentence that is on screen; with continuous playback off the player stops
-     * at the boundary instead of running on into the next one.
-     */
-    useEffect(() => {
-      if (status !== 'playing' || modeRef.current !== 'original') return undefined
-      const audio = audioRef.current
-      if (audio === null) return undefined
-      let frame = 0
-      const tick = () => {
-        const info = originalRef.current
-        const live = stateRef.current
-        const starts = info?.starts ?? []
-        if (info !== null && starts.length > 0) {
-          const at = audio.currentTime * 1000
-          const nextStart = live.index + 1 < starts.length ? starts[live.index + 1] : (info.durationMs ?? 0) + 500
-          if (at >= nextStart) {
-            if (live.loop) {
-              audio.currentTime = starts[live.index] / 1000
-            } else if (live.autoNext === false) {
-              audio.pause()
-              setStatus('done')
-              setNoticeKey('stopped')
-              return
-            } else if (live.index + 1 < live.sentences.length) {
-              const next = live.index + 1
-              setIndex(next)
-              stateRef.current.index = next
-              timingRef.current = {
-                words: wordsOf(live.sentences[next].text),
-                marks: [],
-                times: null,
-                offsetMs: starts[next],
-                spanMs: Math.max(200, (info.ends?.[next] ?? starts[next] + 1200) - starts[next]),
-              }
-              applyWord(-1)
-            } else {
-              setStatus('done')
-              return
-            }
-          }
-        }
-        frame = requestAnimationFrame(tick)
-      }
-      frame = requestAnimationFrame(tick)
-      return () => cancelAnimationFrame(frame)
-    }, [status, applyWord, setIndex])
 
     // A closed panel drops the clips it fetched; nothing can play them again.
     useEffect(() => () => {
@@ -3417,8 +3045,6 @@ function sameLibrary(left, right) {
         audio.removeAttribute('src')
         audio.load?.()
       }
-      sourceRef.current = { kind: '', file: '' }
-      modeRef.current = 'tts'
       setStatus('idle')
     }, [])
 
@@ -3435,19 +3061,15 @@ function sameLibrary(left, right) {
       if (previous.voiceA === voiceA && previous.voiceB === voiceB && previous.provider === activeSource.id) return
       const live = stateRef.current
       if (live.sentences.length === 0) return
-      // The recording is read by the person who recorded it, not by a voice.
-      if (modeRef.current === 'original') return
-      if (live.status === 'playing') { void ttsAt(live.index); return }
+      if (live.status === 'playing') { void playAt(live.index); return }
       // Nothing is speaking right now: drop the stale clip so the next play
       // synthesizes with the new voice instead of replaying the old one.
       if (live.status === 'paused') cancelPlayback()
-    }, [voiceA, voiceB, activeSource.id, ttsAt, cancelPlayback])
+    }, [voiceA, voiceB, activeSource.id, playAt, cancelPlayback])
 
     return {
       audioRef, status, setStatus, sayingKey, setSayingKey,
-      // `playAt` is the mode-aware entry point the views call; the synthesized
-      // path stays private so nothing can bypass the reader's choice.
-      playAt: startAt, startAt, ttsAt, step, toggle, speak, cancelPlayback,
+      playAt, step, toggle, speak, cancelPlayback,
     }
   }
 
@@ -3473,15 +3095,6 @@ function sameLibrary(left, right) {
       const [updateBusy, setUpdateBusy] = useState(false)
       /** Why the last attempt to add a source was refused. */
       const [addError, setAddError] = useState('')
-      /** The recording being imported: `{phase, pct, seconds, sentences, message}`. */
-      const [importing, setImporting] = useState(null)
-      /** A finished import waiting for the draft to be saved together with it. */
-      const [pendingAudio, setPendingAudio] = useState(null)
-      /** Which transport an audio dialogue plays: its recording, or the engine. */
-      const [audioMode, setAudioMode] = useState('tts')
-      const audioInputRef = useRef(null)
-      /** The running import, so a cancel can reach the host and stop the poll. */
-      const importJob = useRef({ cancelled: false, id: '' })
       const [validating, setValidating] = useState(false)
       /** Endpoint sources stored by the host, and the form's own controls. */
       const [apiSources, setApiSources] = useState([])
@@ -3835,27 +3448,6 @@ function sameLibrary(left, right) {
       const doc = useMemo(() => parseDialogue(active?.text ?? '', activeMode), [active?.text, activeMode])
       const sentences = doc.sentences
       const total = sentences.length
-      /**
-       * The recording behind the open dialogue, when its times still line up.
-       *
-       * A dialogue whose text was rewritten after the import keeps its audio but
-       * loses the sentence times: playing it as "the original" would then read
-       * the wrong words, so it falls back to the engine instead.
-       */
-      const original = useMemo(() => {
-        const audio = active?.audio
-        const sync = active?.sync
-        if (audio === null || audio === undefined || typeof audio.file !== 'string') return null
-        if (sync === null || sync === undefined || !Array.isArray(sync.starts)) return null
-        if (sync.starts.length !== sentences.length) return null
-        return {
-          file: audio.file,
-          starts: sync.starts,
-          ends: Array.isArray(sync.ends) ? sync.ends : [],
-          durationMs: Number(audio.durationMs ?? 0),
-        }
-      }, [active?.audio, active?.sync, sentences.length])
-      const hasAudio = original !== null
       const draftDoc = useMemo(() => (view === 'editor' ? parseDialogue(draft, draftMode) : doc), [view, draft, draftMode, doc])
       // Edge is built in, and the bundled model joins the list as soon as it is
       // present on disk. Everything else is a source the user added.
@@ -4142,14 +3734,7 @@ function sameLibrary(left, right) {
         stateRef, voiceFor, sentences, wordRefs,
         index, setIndex, rate, loop, autoNext, voiceA, voiceB,
         activeSource, provider, setNoticeKey, setErrorKind, refreshModel,
-        original, audioMode,
       })
-
-      // A dialogue with a recording opens in its own voice; everything else, and
-      // any dialogue whose text no longer lines up, opens on the engine.
-      useEffect(() => {
-        setAudioMode(hasAudio ? 'original' : 'tts')
-      }, [activeId, hasAudio])
 
       useEffect(() => {
         // Following the reading line is a choice: a reader who scrolls away to
@@ -4221,141 +3806,6 @@ function sameLibrary(left, right) {
       }, [showTranslation, translating, translateError, view, total, translation, translateOptions, translateActive])
 
 
-      /**
-       * Decode a picked file into the mono 16 kHz samples recognition needs.
-       *
-       * The browser is the only half that can decode audio: the host has no
-       * `AudioContext` and cannot depend on ffmpeg being installed.
-       */
-      const decodeRecording = useCallback(async (file) => {
-        const Ctx = window.AudioContext ?? window.webkitAudioContext
-        if (typeof Ctx !== 'function') throw codedError('unsupported', t('import.unsupported'))
-        const bytes = await file.arrayBuffer()
-        const context = new Ctx()
-        try {
-          const decoded = await context.decodeAudioData(bytes.slice(0))
-          const channels = []
-          for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
-            channels.push(decoded.getChannelData(channel))
-          }
-          return {
-            samples: toSamples(channels, decoded.sampleRate),
-            durationMs: Math.round(decoded.duration * 1000),
-          }
-        } finally {
-          void context.close?.()
-        }
-      }, [t])
-
-      /**
-       * Import one recording: decode, upload, transcribe, fill the draft.
-       *
-       * The text goes into the editor rather than straight into the library so
-       * the reader can fix a name or a number before saving — everything after
-       * that point behaves exactly like a pasted dialogue.
-       */
-      const importAudio = useCallback(async (file) => {
-        if (file === null || file === undefined) return
-        const job = { cancelled: false, id: '' }
-        importJob.current = job
-        const startedAt = Date.now()
-        setImporting({ phase: 'decode', pct: 0, seconds: 0 })
-        try {
-          const decoded = await decodeRecording(file)
-          if (job.cancelled) return
-          const pcm = new Uint8Array(toInt16(decoded.samples).buffer)
-          const original = new Uint8Array(await file.arrayBuffer())
-          const opened = await fetch(AUDIO_IMPORT, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              action: 'start', name: file.name, type: file.type,
-              bytes: original.byteLength, durationMs: decoded.durationMs,
-            }),
-          }).then(async (response) => ({ ok: response.ok, body: await response.json().catch(() => ({})) }))
-          if (!opened.ok || opened.body.ok !== true) throw codedError(opened.body.code, opened.body.error)
-          job.id = String(opened.body.id)
-          const total = original.byteLength + pcm.byteLength
-          const upload = async (kind, bytes) => {
-            for (let seq = 0, offset = 0; offset < bytes.byteLength; seq += 1, offset += UPLOAD_CHUNK) {
-              if (job.cancelled) return false
-              const slice = bytes.subarray(offset, Math.min(bytes.byteLength, offset + UPLOAD_CHUNK))
-              await putChunk(job.id, kind, seq, slice)
-              job.sent += slice.byteLength
-              setImporting({ phase: 'uploading', pct: Math.min(100, Math.round((job.sent / Math.max(1, total)) * 100)), seconds: 0 })
-            }
-            return true
-          }
-          job.sent = 0
-          if (!await upload('original', original)) return
-          if (!await upload('pcm', pcm)) return
-          const finished = await fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(job.id)}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ action: 'finish' }),
-          }).then(async (response) => ({ ok: response.ok, body: await response.json().catch(() => ({})) }))
-          if (!finished.ok || finished.body.ok !== true) throw codedError(finished.body.code, finished.body.error)
-          setImporting({ phase: 'transcribing', pct: 100, seconds: 0 })
-          for (;;) {
-            if (job.cancelled) return
-            await new Promise((resolve) => setTimeout(resolve, IMPORT_POLL_MS))
-            if (job.cancelled) return
-            const status = await fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(job.id)}`, { cache: 'no-store' })
-              .then((response) => response.json().catch(() => ({})))
-            if (status.state === 'done') {
-              const text = String(status.text ?? '').trim()
-              setDraft((current) => (current.trim() === '' ? text : `${current.trim()}\n${text}`))
-              setPendingAudio({
-                audio: status.audio ?? null,
-                words: Array.isArray(status.words) ? status.words : [],
-                pauses: Array.isArray(status.pauses) ? status.pauses : [],
-              })
-              setImporting({
-                phase: 'done', pct: 100, seconds: 0,
-                sentences: parseDialogue(text, 'auto').sentences.length,
-              })
-              return
-            }
-            if (status.state === 'error') throw codedError(status.code, status.error)
-            setImporting({ phase: 'transcribing', pct: 100, seconds: Math.round((Date.now() - startedAt) / 1000) })
-          }
-        } catch (failure) {
-          if (job.cancelled) return
-          const code = typeof failure?.code === 'string' ? failure.code : ''
-          const named = code === 'engine-missing' ? t('import.engineMissing')
-            : code === 'too-long' ? t('import.tooLong')
-              : code === 'too-large' ? t('import.tooLarge')
-                : code === 'unsupported' ? t('import.unsupported')
-                  : code === 'audio' ? t('import.noSpeech')
-                    : ''
-          setImporting({
-            phase: 'error', pct: 0, seconds: 0,
-            message: named !== '' ? named : `${t('import.failed')}: ${failure instanceof Error ? failure.message : String(failure)}`,
-          })
-          if (job.id !== '') {
-            void fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(job.id)}`, { method: 'DELETE' }).catch(() => {})
-          }
-        }
-      }, [decodeRecording, setDraft, t])
-
-      /** Stop an import: tell the host to forget it and drop the progress row. */
-      const cancelImport = useCallback(() => {
-        importJob.current.cancelled = true
-        if (importJob.current.id !== '') {
-          void fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(importJob.current.id)}`, { method: 'DELETE' }).catch(() => {})
-        }
-        importJob.current = { cancelled: false, id: '' }
-        setImporting(null)
-      }, [])
-
-      // Leaving the panel mid-import stops it: nothing would ever read the answer.
-      useEffect(() => () => {
-        importJob.current.cancelled = true
-        if (importJob.current.id !== '') {
-          void fetch(`${AUDIO_IMPORT}?id=${encodeURIComponent(importJob.current.id)}`, { method: 'DELETE' }).catch(() => {})
-        }
-      }, [])
-
       /** Enter the editor for a brand-new dialogue. */
       const newDialogue = useCallback(() => {
         saveRef.current?.()
@@ -4363,7 +3813,6 @@ function sameLibrary(left, right) {
         setDraft('')
         setDraftMode('auto')
         setEditingId(null)
-        setPendingAudio(null)
         setView('editor')
         requestAnimationFrame(() => { rootRef.current?.querySelector('textarea')?.focus() })
       }, [cancelPlayback])
@@ -4372,7 +3821,6 @@ function sameLibrary(left, right) {
       const editActive = useCallback(() => {
         saveRef.current?.()
         cancelPlayback()
-        setPendingAudio(null)
         setDraft(active?.text ?? '')
         setDraftMode(active?.mode ?? 'auto')
         setEditingId(active?.id ?? null)
@@ -4384,7 +3832,6 @@ function sameLibrary(left, right) {
       const editItem = useCallback((item) => {
         saveRef.current?.()
         cancelPlayback()
-        setPendingAudio(null)
         setActiveId(item.id)
         setDraft(item.text ?? '')
         setDraftMode(item.mode ?? 'auto')
@@ -4416,27 +3863,8 @@ function sameLibrary(left, right) {
         // title so a rename survives a rewrite. Only an entry that has no title at
         // all (an old import) gets one derived from the draft it is saving.
         const held = String(existing?.title ?? '').trim()
-        // A recording belongs to the dialogue that was imported once: saving a
-        // new one attaches it, saving an existing one keeps whatever it has.
-        const recording = existing?.audio ?? pendingAudio?.audio ?? null
-        // Sentence times only mean something while the text is untouched. An
-        // edit drops them, and the dialogue plays through the engine instead.
-        const aligned = existing === null ? alignSentences(parsed.sentences, pendingAudio?.words ?? []) : null
-        const sync = existing === null
-          ? (aligned === null ? null : { starts: snapStarts(aligned.starts, pendingAudio?.pauses ?? []), ends: aligned.ends })
-          : sameText ? existing.sync ?? null : null
         const next = existing === null
-          ? [{
-            id,
-            title: titleFor(raw) || t('untitled'),
-            text: raw,
-            mode: draftMode,
-            index: carry,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            ...(recording === null ? {} : { audio: recording }),
-            ...(sync === null ? {} : { sync }),
-          }, ...items]
+          ? [{ id, title: titleFor(raw) || t('untitled'), text: raw, mode: draftMode, index: carry, createdAt: Date.now(), updatedAt: Date.now() }, ...items]
           : items.map((item) => (item.id === id
             ? {
               ...item,
@@ -4445,24 +3873,18 @@ function sameLibrary(left, right) {
               title: held === '' ? titleFor(raw) || t('untitled') : held,
               index: carry,
               updatedAt: Date.now(),
-              ...(item.audio === undefined ? {} : { audio: item.audio }),
-              ...(item.audio === undefined ? {} : { sync }),
             }
             : item))
         setItems(next.slice(0, LIBRARY_LIMIT))
         setActiveId(id)
         setIndex(carry)
-        setPendingAudio(null)
-        setImporting(null)
         setView('reader')
         setNoticeKey(sameText && carry > 0 ? 'resumed' : '')
         stateRef.current.sentences = parsed.sentences
         stateRef.current.index = carry
         requestAnimationFrame(() => { rootRef.current?.focus() })
-        // One frame later the new entry is the active one, so the player knows
-        // whether this dialogue has its own recording to play.
-        requestAnimationFrame(() => { void playAt(carry) })
-      }, [draft, draftMode, editingId, items, playAt, pendingAudio, t])
+        void playAt(carry)
+      }, [draft, draftMode, editingId, items, playAt, t])
 
       /** Open a stored dialogue at the sentence it was left on. */
       const openItem = useCallback((id) => {
@@ -4485,12 +3907,6 @@ function sameLibrary(left, right) {
 
       const removeItem = useCallback((id) => {
         setConfirmDelete('')
-        const doomed = items.find((item) => item.id === id)
-        // The host stores recordings beside the library; a deleted dialogue
-        // should not leave an orphan file behind.
-        if (typeof doomed?.audio?.file === 'string' && doomed.audio.file !== '') {
-          void fetch(`${AUDIO_PATH}?file=${encodeURIComponent(doomed.audio.file)}`, { method: 'DELETE' }).catch(() => {})
-        }
         setRemoved((current) => [...current, { kind: 'item', id, at: Date.now() }].slice(-TOMBSTONE_LIMIT))
         const next = items.filter((item) => item.id !== id)
         if (id !== activeId) {
@@ -5244,7 +4660,7 @@ function sameLibrary(left, right) {
         window.addEventListener('mouseup', end)
       }
 
-      const ui = { DEFAULT_WIDTH, FONT_STEPS, WIDTH_STEPS, activeId, activeSource, addError, addKind, addOpen, addSource, aiEntries, apiModels, audioInputRef, audioMode, autoNext, awaitBundled, cancelEditor, cancelEngine, cancelImport, capsuleRef, card, cardEntry, cardError, cardState, closeWord, collinsDraft, collinsReady, collinsSaved, columnActual, columnWidth, confirmDelete, customPct, customPx, dict, dictCn, dictEn, dictModelCn, dictModelEn, dictShow, dialogueFolders, doc, draft, draftBaseUrl, draftDoc, draftId, draftKey, draftMode, draftModel, draftName, draftPath, draftProtocol, dropWord, editActive, editItem, editingFont, editingId, editingSource, editingWidth, engineInstalling, engineLabel, enginePrompt, entryKey, errorKind, fetchModels, fetchingModels, fontDraft, fontScale, goView, hasAudio, headerNote, headerTitle, importAudio, importing, index, installEngine, installModel, items, listRef, loadVoices, loadWordEntry, loadingVoices, lookUp, loop, model, modelBusy, modelChoices, modelDir, modelLoaded, modelOf, modelReady, modelsByProvider, nameDraft, newDialogue, noticeKey, onKeyDown, openEntry, openItem, openLoading, openPinnedWord, openSettings, openSourceEditor, openTokenRef, openWordId, pageBox, panelHeight, panelWidth, pendingAudio, pickModelDir, playAt, probe, provider, query, rate, rememberVoice, removeItem, removeSource, renameItem, renameSource, renamingItem, renamingSource, renderLine, returnView, routeOf, routes, rowRefs, saveCollinsKey, saveWord, sayingKey, sections, sentences, setAddKind, setAddOpen, setApiModels, setAudioMode, setAutoNext, setAwaitBundled, setCard, setCardEntry, setCardState, setCollinsDraft, setCollinsSaved, setColumnWidth, setConfirmDelete, setCustomPct, setCustomPx, setDictCn, setDictEn, setDictModelCn, setDictModelEn, setDictShow, setDraft, setDraftBaseUrl, setDraftId, setDraftKey, setDraftMode, setDraftModel, setDraftName, setDraftPath, setDraftProtocol, setEditingFont, setEditingWidth, setFontDraft, setFontScale, setLoop, setNameDraft, setOpenEntry, setOpenLoading, setOpenWordId, setProbe, setQuery, setRate, setRemoved, setRenamingItem, setRenamingSource, setSettingsOpen, setTranslateModel, setTranslateRoute, setTranslateSource, setVoiceA, setVoiceB, setWidthDraft, setWordFilter, setWords, settingsOpen, sheetPlace, showTranslation, showing, sources, speak, startReading, status, step, switchSource, t, testEndpoint, toggle, togglePin, toggleSection, toggleTranslation, toggleWord, total, translateError, translateModel, translateOptions, translateRoute, translateSource, translating, translation, validating, view, visibleWords, voiceA, voiceB, voiceChoices, voiceLabel, voices, voicesListed, widthDraft, wordFilter, wordFolders, words, removed, cardHeight, windowHeight, windowWidth, startCardDrag, closeCard, cardRef, autoScroll, setAutoScroll, update, updateBusy, checkUpdate, applyUpdate }
+      const ui = { DEFAULT_WIDTH, FONT_STEPS, WIDTH_STEPS, activeId, activeSource, addError, addKind, addOpen, addSource, aiEntries, apiModels, autoNext, awaitBundled, cancelEditor, cancelEngine, capsuleRef, card, cardEntry, cardError, cardState, closeWord, collinsDraft, collinsReady, collinsSaved, columnActual, columnWidth, confirmDelete, customPct, customPx, dict, dictCn, dictEn, dictModelCn, dictModelEn, dictShow, dialogueFolders, doc, draft, draftBaseUrl, draftDoc, draftId, draftKey, draftMode, draftModel, draftName, draftPath, draftProtocol, dropWord, editActive, editItem, editingFont, editingId, editingSource, editingWidth, engineInstalling, engineLabel, enginePrompt, entryKey, errorKind, fetchModels, fetchingModels, fontDraft, fontScale, goView, headerNote, headerTitle, index, installEngine, installModel, items, listRef, loadVoices, loadWordEntry, loadingVoices, lookUp, loop, model, modelBusy, modelChoices, modelDir, modelLoaded, modelOf, modelReady, modelsByProvider, nameDraft, newDialogue, noticeKey, onKeyDown, openEntry, openItem, openLoading, openPinnedWord, openSettings, openSourceEditor, openTokenRef, openWordId, pageBox, panelHeight, panelWidth, pickModelDir, playAt, probe, provider, query, rate, rememberVoice, removeItem, removeSource, renameItem, renameSource, renamingItem, renamingSource, renderLine, returnView, routeOf, routes, rowRefs, saveCollinsKey, saveWord, sayingKey, sections, sentences, setAddKind, setAddOpen, setApiModels, setAutoNext, setAwaitBundled, setCard, setCardEntry, setCardState, setCollinsDraft, setCollinsSaved, setColumnWidth, setConfirmDelete, setCustomPct, setCustomPx, setDictCn, setDictEn, setDictModelCn, setDictModelEn, setDictShow, setDraft, setDraftBaseUrl, setDraftId, setDraftKey, setDraftMode, setDraftModel, setDraftName, setDraftPath, setDraftProtocol, setEditingFont, setEditingWidth, setFontDraft, setFontScale, setLoop, setNameDraft, setOpenEntry, setOpenLoading, setOpenWordId, setProbe, setQuery, setRate, setRemoved, setRenamingItem, setRenamingSource, setSettingsOpen, setTranslateModel, setTranslateRoute, setTranslateSource, setVoiceA, setVoiceB, setWidthDraft, setWordFilter, setWords, settingsOpen, sheetPlace, showTranslation, showing, sources, speak, startReading, status, step, switchSource, t, testEndpoint, toggle, togglePin, toggleSection, toggleTranslation, toggleWord, total, translateError, translateModel, translateOptions, translateRoute, translateSource, translating, translation, validating, view, visibleWords, voiceA, voiceB, voiceChoices, voiceLabel, voices, voicesListed, widthDraft, wordFilter, wordFolders, words, removed, cardHeight, windowHeight, windowWidth, startCardDrag, closeCard, cardRef, autoScroll, setAutoScroll, update, updateBusy, checkUpdate, applyUpdate }
 
       const body = view === 'words' ? renderWordsPage(ui)
         : view === 'library' ? renderLibraryPage(ui)
@@ -5517,19 +4933,7 @@ function sameLibrary(left, right) {
 .er-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;height:28px;padding:2px;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
 .er-seg-btn{display:inline-flex;align-items:center;justify-content:center;min-width:0;border:0;border-radius:calc(var(--dsw-radius-xs,6px) - 1.5px);background:transparent;color:var(--dsw-alias-label-secondary,#666);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .er-seg-btn:hover{color:var(--dsw-alias-label-primary,#111)}
-.er-seg-btn[aria-checked='true'],.er-seg-btn[aria-pressed='true']{background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:var(--dsw-elevation-soft,0 1px 2px rgba(0,0,0,.08));color:var(--dsw-alias-label-primary,#111);font-weight:600}
-/* The transport switch is two short words, not a full-width picker. */
-.er-seg-source{flex:0 0 auto;height:24px;grid-auto-columns:auto;padding:2px}
-.er-seg-source .er-seg-btn{padding:0 7px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 3px)}
-/* A row that came from a recording says so, in one short word. */
-.er-badge{margin-left:6px;padding:0 4px;border-radius:var(--dsw-radius-xs,5px);background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-secondary,#666);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 4px);font-weight:500;letter-spacing:.02em;vertical-align:1px}
-.er-import{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.er-file{display:none}
-.er-import-state{font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);color:var(--dsw-alias-label-secondary,#666)}
-.er-import-bad{color:var(--dsw-alias-state-error-primary,#c0392b)}
-.er-import-done{font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);color:var(--dsw-alias-label-secondary,#666)}
-.er-progress{flex:0 0 90px;height:4px;border-radius:2px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.08));overflow:hidden}
-.er-progress-bar{display:block;height:100%;background:var(--dsw-alias-brand-primary,#4b7bec);transition:width .2s ease-out}
+.er-seg-btn[aria-checked='true']{background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:var(--dsw-elevation-soft,0 1px 2px rgba(0,0,0,.08));color:var(--dsw-alias-label-primary,#111);font-weight:600}
 .er-field{display:flex;flex-direction:column;gap:3px;margin-top:8px}
 .er-field-label{font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);color:var(--dsw-alias-label-secondary,#666)}
 .er-pair{display:flex;gap:8px}
@@ -5577,11 +4981,7 @@ function sameLibrary(left, right) {
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'],
       /** Pure helpers, exposed so the panel's parsing can be tested without a browser. */
-      internals: {
-        parseDialogue, splitSentences, hashText, titleFor, EDGE_VOICES, LOCAL_VOICES, SPEEDS, DICT,
-        buildTimings, wordsOf, normalizeWord, mergeStates, sameLibrary, sync: SYNC,
-        alignSentences, snapStarts, toSamples, toInt16, formatClock, audioUrl,
-      },
+      internals: { parseDialogue, splitSentences, hashText, titleFor, EDGE_VOICES, LOCAL_VOICES, SPEEDS, DICT, buildTimings, wordsOf, normalizeWord, mergeStates, sameLibrary, sync: SYNC },
 
       /**
        * Register the tab type, its body, the guide card, and the composer launcher.

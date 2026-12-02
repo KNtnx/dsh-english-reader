@@ -2,7 +2,7 @@
 
 ## 职责
 
-宿主路由的注册表与安装过程：`ROUTES` 说清「哪个路径、哪种形态、哪个处理函数、用哪个标签卸载」，`bindRoute` 把插件 `config` 与宿主 `ctx` 预先绑进处理函数，`apply` 用 `ctx.effect` 逐条注册——插件卸载时 18 条一起被摘掉。
+宿主路由的注册表与安装过程：`ROUTES` 说清「哪个路径、哪种形态、哪个处理函数、用哪个标签卸载」，`bindRoute` 把插件 `config` 与宿主 `ctx` 预先绑进处理函数，`apply` 用 `ctx.effect` 逐条注册——插件卸载时 16 条一起被摘掉。
 
 ## 位置
 
@@ -14,7 +14,7 @@
 | 符号 | 作用 |
 | --- | --- |
 | `inject` | `['webServer']`：本模块唯一的硬依赖；没有它 `register` 无处可去 |
-| `ROUTES` | 18 个条目，字段是 `path` + （`resource` 或 `handler` 二选一）+ `effect` |
+| `ROUTES` | 16 个条目，字段是 `path` + （`resource` 或 `handler` 二选一）+ `effect` |
 | `bindRoute(route, config, ctx)` | 返回 `{kind: 'exact', path, resource}` 或 `{kind: 'exact', path, handler}`；`config`/`ctx` 在这一层被吃掉 |
 | `apply(ctx, config)` | 先一个 effect：建模型目录、探一次模型、卸载时清 `pending` 并 `worker.kill()`；再 `for (const route of ROUTES)` 每条一个 effect |
 | `sendJson(response, payload, status)` | node 风格响应：`application/json` + `cache-control: no-store` |
@@ -34,7 +34,7 @@
 ## 相邻模块
 
 - 上游：`00-loading/host-entry`（`apply` 由 `index.js` 调用，顺序在 `mountTool` 之前）。
-- 下游：`20-routes/speech-routes`、`model-routes`、`dictionary-routes`、`translate-routes`、`library-routes`（五组处理函数）；录音的两条（`audio`、`audioImport`）在 `40-speech/asr`。
+- 下游：`20-routes/speech-routes`、`model-routes`、`dictionary-routes`、`translate-routes`、`library-routes`（五组处理函数）。
 - 邻居：`30-store/paths-and-limits`（`PATHS` 与各类上限的出处）；`40-speech` 的 worker 生命周期也挂在本模块的 `apply` 里，卸载时清 `pending`、`worker.kill()`。
 
 ## 改这里时

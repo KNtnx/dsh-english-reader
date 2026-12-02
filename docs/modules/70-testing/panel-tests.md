@@ -2,7 +2,7 @@
 
 ## 职责
 
-八组「像用户那样操作」的用例：真 `client.js`、真 React、真事件，只把浏览器换成 jsdom、把宿主换成 `createHost`。它们管状态机、竞态、事件与视图收值——也就是「组件能渲染」之外的那一半。
+七组「像用户那样操作」的用例：真 `client.js`、真 React、真事件，只把浏览器换成 jsdom、把宿主换成 `createHost`。它们管状态机、竞态、事件与视图收值——也就是「组件能渲染」之外的那一半。
 
 ## 位置
 
@@ -13,20 +13,18 @@
 - `test/panel.settings.test.mjs` :: `openSettings`, `sectionToggle`, `SOURCE_STATE`, `assertHealthy`
 - `test/panel.folders.test.mjs` :: `openLibrary`, `openWords`, `chips`, `chipTexts`, `chip`, `createFolder`, `moveRow`, `rowTitles`, `wordTitles`
 - `test/panel.sync.test.mjs` :: `openWords`, `storeReads`, `HOST_STATE`, `internals`
-- `test/panel.audio.test.mjs` :: `AUDIO_STATE`, `pickAudio`, `currentLine`, `playButton`
 
 ## 输入 → 输出
 
 | 组 | 条数 | 管什么 |
 | --- | --- | --- |
-| `panel.smoke` | 11 | 装载与导航：保存的对话能显示、上一句/下一句、位置被记住、词表过滤、库列表并打开、设置卡开合与 Esc、空面板进编辑器、引擎段、中文界面、自定义宽度 |
+| `panel.smoke` | 10 | 装载与导航：保存的对话能显示、上一句/下一句、位置被记住、词表过滤、库列表并打开、设置卡开合与 Esc、空面板进编辑器、引擎段、中文界面、自定义宽度 |
 | `panel.dict` | 19 | 右键词卡：取词、保存、展开已存词、慢答案不覆盖新查询、钉住的查词卡、拖动、中/双语/模型缓存键、词卡位置、标点词的存取、列表自动补释义 |
 | `panel.translate` | 4 | 译文来源：别人的来源被替换、同来源复用、切源替换屏幕、隐藏时按新源取 |
-| `panel.playback` | 11 | 播放：请求当前句、换句合成、502 上报、片段缓存、换音色重读、跟随开关 |
+| `panel.playback` | 6 | 播放：请求当前句、换句合成、502 上报、片段缓存、换音色重读、跟随开关 |
 | `panel.settings` | 7 | 设置卡里的延迟分支：自定义字号、四段各开一次、重命名音源、Collins key、目录选择器、引擎缺失时的下载提示、从词表页开卡 |
 | `panel.folders` | 7 | 夹子：新夹进过滤条、两类条目归档后的 All/未分类、删夹回未分类、孤儿夹、刷新后仍在、确认删除可撤销 |
 | `panel.sync` | 5 | 宿主变了：新增/删除不刷新即见、自己的写不回头、被纠正立刻读回、宿主词典设置回填 |
-| `panel.audio` | 5 | 导入录音：解码→两路上传→轮询成文→存进库；原声播放与句子跟随；切成合成；改文本丢掉时间；删对话删录音 |
 
 共同手法：
 

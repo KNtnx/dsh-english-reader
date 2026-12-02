@@ -93,25 +93,6 @@ export function createHost(options = {}) {
   // `engine: 'missing'` starts like a fresh profile; POSTing the engine route
   // installs it, which is what the panel's confirm flow has to wait for.
   const host = { engineReady: options.engine !== 'missing', engineAsked: 0, installAsked: 0 }
-  host.transcript = options.transcript ?? {
-    text: 'They revive it.\nThe dream returns.',
-    words: [
-      { text: 'They', start: 0, end: 300 },
-      { text: 'revive', start: 300, end: 700 },
-      { text: 'it.', start: 700, end: 1000 },
-      { text: 'The', start: 1400, end: 1600 },
-      { text: 'dream', start: 1600, end: 2000 },
-      { text: 'returns.', start: 2000, end: 2600 },
-    ],
-    // The second sentence's start is 1400 ms by word estimate; the pause at
-    // 1560 is where the speaker actually resumed, and the panel must prefer it.
-    pauses: [120, 1560],
-    audio: { file: 'import1.mp3', name: 'talk.mp3', bytes: 8, durationMs: 3000 },
-  }
-  // One import at a time is enough for the panel, so the stand-in keeps one.
-  host.imports = []
-  host.import = null
-  host.importDeleted = []
 
   const fetch = async (input, init = {}) => {
     const url = new URL(String(input), 'http://127.0.0.1')
@@ -137,69 +118,6 @@ export function createHost(options = {}) {
     if (path === '/api-dsh-english-reader/local/install' && method === 'POST') {
       host.installAsked += 1
       return json({ started: true }, { status: 202 })
-    }
-    // Imported audio: the panel opens an import, pushes two streams, finishes,
-    // and polls until the words arrive. The stand-in flips to `done` on the
-    // second poll so the "transcribing" state is actually exercised.
-    if (path === '/api-dsh-english-reader/audio/import') {
-      if (method === 'DELETE') {
-        host.importDeleted.push(url.searchParams.get('id') ?? '')
-        if (host.import !== null) host.import.state = 'cancelled'
-        return json({ ok: true, state: 'cancelled' })
-      }
-      if (method === 'GET') {
-        const job = host.import
-        if (job === null) return json({ ok: false, code: 'no-import', error: 'no import' }, { status: 404 })
-        job.polls += 1
-        if (job.state === 'finished' && job.polls > 1) job.state = 'done'
-        if (job.state === 'done') {
-          return json({
-            ok: true, id: job.id, state: 'done', name: job.name,
-            durationMs: job.durationMs, received: job.received, bytes: job.bytes, samples: job.samples,
-            error: '', code: '', text: host.transcript.text, words: host.transcript.words,
-            pauses: host.transcript.pauses ?? [],
-            audio: host.transcript.audio,
-          })
-        }
-        return json({
-          ok: true, id: job.id, state: job.state === 'finished' ? 'transcribing' : job.state,
-          name: job.name, durationMs: job.durationMs, received: job.received, bytes: job.bytes,
-          samples: job.samples, error: '', code: '',
-        })
-      }
-      if (method === 'PUT') {
-        const job = host.import
-        if (job === null) return json({ ok: false, code: 'no-import', error: 'no import' }, { status: 404 })
-        const kind = url.searchParams.get('kind') ?? 'original'
-        const length = typeof init.body === 'string' ? init.body.length : (init.body?.byteLength ?? 0)
-        job.chunks.push({ kind, seq: Number(url.searchParams.get('seq') ?? 0), length })
-        job.received[kind] = (job.received[kind] ?? 0) + length
-        return json({ ok: true, received: job.received[kind], samples: job.samples })
-      }
-      if (method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}'))
-        if (body.action === 'start') {
-          host.import = {
-            id: options.importId ?? 'import1', state: 'receiving', name: body.name,
-            durationMs: body.durationMs, bytes: body.bytes, received: { original: 0, pcm: 0 },
-            samples: 0, chunks: [], polls: 0,
-          }
-          return json({ ok: true, id: host.import.id, sampleRate: 16000 })
-        }
-        if (body.action === 'finish') {
-          if (host.import === null) return json({ ok: false, code: 'no-import', error: 'no import' }, { status: 404 })
-          host.import.state = 'finished'
-          host.import.polls = 0
-          return json({ ok: true, state: 'transcribing' })
-        }
-        return json({ ok: false, code: 'bad-action', error: 'unknown action' }, { status: 400 })
-      }
-    }
-    // The recording itself is played by the <audio> element, never fetched here;
-    // deleting one with its dialogue is the only call the panel makes.
-    if (path === '/api-dsh-english-reader/audio' && method === 'DELETE') {
-      host.audioDeleted = (host.audioDeleted ?? 0) + 1
-      return json({ ok: true })
     }
     if (path === '/api-dsh-english-reader/translate/options') {
       return json({
@@ -422,12 +340,6 @@ export async function launchPanel(options = {}) {
       })
       await api.settle()
       return allowed
-    },
-    /** Fire a `change`, which is how a file input hands over its file. */
-    async change(node) {
-      if (node === null || node === undefined) throw new Error('change: no node')
-      await act(async () => { node.dispatchEvent(new window.Event('change', { bubbles: true })) })
-      await api.settle()
     },
     /** Pick one option of a native `<select>`, the way a user does. */
     async choose(node, value) {

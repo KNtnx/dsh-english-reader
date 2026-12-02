@@ -1,7 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { mkdir, rename, rm } from 'node:fs/promises';
-import { EDGE_VOICE, LOCAL_VOICES, MAX_AUDIO_CHUNK, MAX_HEADER_MARKS, MAX_STORE_BYTES, MAX_TEXT, MAX_TRANSLATE_CHARS, MAX_TRANSLATE_TEXTS, PATHS, PROTOCOLS, importDir, modelDir } from './constants.js';
-import { ImportError, appendChunk, audioFile, cancelImport, finishImport, importStatus, startImport, stopWorker as stopAsrWorker } from './asr.js';
+import { mkdir, rename } from 'node:fs/promises';
+import { EDGE_VOICE, LOCAL_VOICES, MAX_HEADER_MARKS, MAX_STORE_BYTES, MAX_TEXT, MAX_TRANSLATE_CHARS, MAX_TRANSLATE_TEXTS, PATHS, PROTOCOLS, modelDir } from './constants.js';
 import { findSource, mergeStore, publicSource, readCollinsKey, readSources, readStore, resolveKey, revisionOf, sameList, writeCollinsKey, writeSources, writeStore } from './files.js';
 import { defineWithModel, dictKey, lookUpChinese, lookUpCollins, lookUpWord, lookUpWordNet } from './dictionary.js';
 import { defaultModelRoute, secret, targetLanguage } from './model.js';
@@ -1003,147 +1001,6 @@ async function handleTranslate(request, response, config, ctx) {
 }
 
 /**
- * Parse the byte range an audio element asks for.
- * @param {string|undefined} header - the `Range` request header.
- * @param {number} size - the file's length.
- * @returns {{start: number, end: number}|'invalid'|null} the range, `invalid` when it cannot be served, null for the whole file.
- */
-export function parseRange(header, size) {
-  if (typeof header !== 'string' || header.trim() === '') return null;
-  const match = header.match(/^bytes=(\d*)-(\d*)$/);
-  if (match === null) return 'invalid';
-  const [, rawStart, rawEnd] = match;
-  if (rawStart === '' && rawEnd === '') return 'invalid';
-  let start;
-  let end;
-  if (rawStart === '') {
-    // A suffix range asks for the last N bytes.
-    const length = Number(rawEnd);
-    if (!Number.isFinite(length) || length <= 0) return 'invalid';
-    start = Math.max(0, size - length);
-    end = size - 1;
-  } else {
-    start = Number(rawStart);
-    end = rawEnd === '' ? size - 1 : Number(rawEnd);
-  }
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return 'invalid';
-  return { start, end: Math.min(end, size - 1) };
-}
-
-/**
- * Serve one stored recording.
- *
- * An `<audio>` element seeks by asking for byte ranges, and a long recording
- * must not be read into memory to answer it, so this streams the file and
- * honours `Range` instead of returning the whole thing.
- * @param {import('node:http').IncomingMessage} request - the incoming request.
- * @param {import('node:http').ServerResponse} response - the response to complete.
- */
-async function handleAudio(request, response) {
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    response.writeHead(405, { 'content-type': 'text/plain' }).end('method not allowed');
-    return;
-  }
-  const url = requestUrl(request);
-  const file = await audioFile(url.searchParams.get('file'));
-  if (file === null) {
-    response.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
-    return;
-  }
-  /** @type {Record<string, string>} */
-  const headers = {
-    'content-type': file.type,
-    'accept-ranges': 'bytes',
-    'cache-control': 'private, max-age=3600',
-  };
-  const range = parseRange(request.headers.range, file.bytes);
-  if (range === 'invalid') {
-    response.writeHead(416, { ...headers, 'content-range': `bytes */${file.bytes}` }).end();
-    return;
-  }
-  if (range === null) {
-    response.writeHead(200, { ...headers, 'content-length': String(file.bytes) });
-    if (request.method === 'HEAD') { response.end(); return; }
-    createReadStream(file.path).on('error', () => response.destroy()).pipe(response);
-    return;
-  }
-  response.writeHead(206, {
-    ...headers,
-    'content-range': `bytes ${range.start}-${range.end}/${file.bytes}`,
-    'content-length': String(range.end - range.start + 1),
-  });
-  if (request.method === 'HEAD') { response.end(); return; }
-  createReadStream(file.path, { start: range.start, end: range.end }).on('error', () => response.destroy()).pipe(response);
-}
-
-/**
- * The import lifecycle, one path for all four steps.
- *
- * - `POST {action:'start'}` opens an import and answers its id,
- * - `PUT ?id&kind&seq` appends a chunk of the recording or of its PCM,
- * - `POST ?id {action:'finish'}` starts recognition and returns at once,
- * - `GET ?id` reports progress, `DELETE ?id` cancels.
- * @param {import('node:http').IncomingMessage} request - the incoming request.
- * @param {import('node:http').ServerResponse} response - the response to complete.
- */
-async function handleAudioImport(request, response) {
-  const url = requestUrl(request);
-  const id = url.searchParams.get('id') ?? '';
-  try {
-    if (request.method === 'GET') {
-      sendJson(response, { ok: true, ...importStatus(id) });
-      return;
-    }
-    if (request.method === 'DELETE') {
-      cancelImport(id);
-      sendJson(response, { ok: true, state: 'cancelled' });
-      return;
-    }
-    if (request.method === 'PUT') {
-      const body = await readBody(request, MAX_AUDIO_CHUNK);
-      if (body.tooLarge) { sendJson(response, { ok: false, code: 'too-large', error: 'chunk too large' }, 413); return; }
-      if (body.failed) { sendJson(response, { ok: false, code: 'bad-chunk', error: 'unreadable body' }, 400); return; }
-      const kind = url.searchParams.get('kind') === 'pcm' ? 'pcm' : 'original';
-      const seq = Number(url.searchParams.get('seq'));
-      const result = await appendChunk(id, kind, seq, Buffer.concat(body.chunks ?? []));
-      sendJson(response, { ok: true, ...result });
-      return;
-    }
-    if (request.method === 'POST') {
-      const body = await readBody(request, 64 * 1024);
-      if (body.tooLarge) { sendJson(response, { ok: false, code: 'too-large', error: 'body too large' }, 413); return; }
-      if (body.failed) { sendJson(response, { ok: false, code: 'bad-chunk', error: 'unreadable body' }, 400); return; }
-      let payload;
-      try { payload = JSON.parse(Buffer.concat(body.chunks ?? []).toString('utf8')); } catch {
-        sendJson(response, { ok: false, code: 'bad-action', error: 'bad json' }, 400);
-        return;
-      }
-      if (payload?.action === 'start') {
-        const started = await startImport(payload);
-        sendJson(response, { ok: true, ...started });
-        return;
-      }
-      if (payload?.action === 'finish') {
-        const state = await finishImport(id);
-        sendJson(response, { ok: true, ...state });
-        return;
-      }
-      sendJson(response, { ok: false, code: 'bad-action', error: 'unknown action' }, 400);
-      return;
-    }
-    response.writeHead(405, { 'content-type': 'text/plain' }).end('method not allowed');
-  } catch (error) {
-    const code = error instanceof ImportError ? error.code : 'error';
-    const status = code === 'no-import' ? 404
-      : code === 'too-large' ? 413
-        : code === 'bad-chunk' ? 409
-          : code === 'engine-missing' ? 503
-            : 400;
-    sendJson(response, { ok: false, code, error: error instanceof Error ? error.message : String(error) }, status);
-  }
-}
-
-/**
  * One entry per route: what the web server matches, the shape it answers with,
  * the effect label the plugin unloads it by, and the handler itself.
  *
@@ -1170,8 +1027,6 @@ const ROUTES = [
   { path: PATHS.voices, resource: handleVoices, effect: 'english-reader: voices route' },
   { path: PATHS.validate, handler: handleValidate, effect: 'english-reader: source validation route' },
   { path: PATHS.translate, handler: handleTranslate, effect: 'english-reader: translation route' },
-  { path: PATHS.audio, handler: handleAudio, effect: 'english-reader: audio file route' },
-  { path: PATHS.audioImport, handler: handleAudioImport, effect: 'english-reader: audio import route' },
 ];
 
 /**
@@ -1221,10 +1076,6 @@ export function apply(ctx, config) {
       // The worker's own module owns the handle: assigning to an imported
       // binding from here throws, and used to abort the rest of the unload.
       stopWorker();
-      // The recogniser is a second child process; leaving it behind would keep a
-      // model's worth of memory after the panel is gone.
-      stopAsrWorker('unloaded');
-      void rm(importDir(), { recursive: true, force: true }).catch(() => {});
       // `pnpm remove` runs no script of the package it deletes, so an uninstall
       // has to be recognised afterwards: the model and the engine would otherwise
       // outlive the plugin and keep about 230 MB. A reload or a disable keeps the

@@ -6,8 +6,8 @@
 
 一个 DSH 插件，装起来以后在右侧栏给中文用户朗读英文文章/对话，并带一个可共享的单词库。它由**两个半边**组成，写同一份数据：
 
-- **浏览器半边** `client.js`（5,644 行，单 `__ModuleLoader__` 工厂，无构建步骤）；
-- **宿主半边** `index.js` → `host/*.js`（18 条 HTTP 路由 + 一个模型工具 + 两个子进程：`worker.mjs` 说话、`asr-worker.mjs` 听话）。
+- **浏览器半边** `client.js`（5,081 行，单 `__ModuleLoader__` 工厂，无构建步骤）；
+- **宿主半边** `index.js` → `host/*.js`（16 条 HTTP 路由 + 一个模型工具 + 一个语音子进程 `worker.mjs`）。
 
 三处入口：右侧栏页签、左侧栏整页视图、输入框上方的小按钮。用户数据在宿主 `$DSH_HOME/dsh-english-reader/library.json`，界面状态在本机 `localStorage`。
 
@@ -15,7 +15,7 @@
 
 ```bash
 npm install                                    # react / react-dom / jsdom
-timeout 300 node --test test/                  # 全量，约 6 秒，178 项
+timeout 300 node --test test/                  # 全量，约 4 秒，155 项
 node --test test/panel.dict.test.mjs           # 单文件
 node --test --test-name-pattern "gloss" test/  # 单用例
 ```
@@ -34,8 +34,7 @@ node --test --test-name-pattern "gloss" test/  # 单用例
 | 逐词高亮、语音 marks 对不齐 | [10-panel/word-alignment](./docs/modules/10-panel/word-alignment.md) |
 | 归类被覆盖、墓碑、旧数据迁移 | [10-panel/shared-store](./docs/modules/10-panel/shared-store.md) + [30-store/merge-rules](./docs/modules/30-store/merge-rules.md) |
 | 面板不刷新、同步延迟、保存回环 | [10-panel/host-sync](./docs/modules/10-panel/host-sync.md) + [20-routes/library-routes](./docs/modules/20-routes/library-routes.md) |
-| 播放：缓存、跳句、换音色重读、原声跟读 | [10-panel/playback](./docs/modules/10-panel/playback.md) |
-| 导入录音、识别、句子时间、原声播放 | [40-speech/asr](./docs/modules/40-speech/asr.md) |
+| 播放：缓存、跳句、换音色重读 | [10-panel/playback](./docs/modules/10-panel/playback.md) |
 | 右键词卡、查词顺序、收藏开关 | [10-panel/word-card](./docs/modules/10-panel/word-card.md) |
 | 加一个页面或一个控件 | [10-panel/views](./docs/modules/10-panel/views.md) + [10-panel/panel-shell](./docs/modules/10-panel/panel-shell.md) |
 | 样式、图标、主题变量 | [10-panel/styles](./docs/modules/10-panel/styles.md) |
@@ -56,7 +55,7 @@ node --test --test-name-pattern "gloss" test/  # 单用例
 | --- | --- | --- |
 | `00` | [装载与契约](./docs/modules/00-loading/README.md) | 清单、入口、5 处客户端注册 |
 | `10` | [面板（浏览器半边）](./docs/modules/10-panel/README.md) | 文案、解析、三个 hook、14 个视图 |
-| `20` | [宿主路由](./docs/modules/20-routes/README.md) | 18 条路由，前端调用落到哪个函数 |
+| `20` | [宿主路由](./docs/modules/20-routes/README.md) | 16 条路由，前端调用落到哪个函数 |
 | `30` | [存储与合并](./docs/modules/30-store/README.md) | 一份 `library.json`，两个写者 |
 | `40` | [语音](./docs/modules/40-speech/README.md) | Edge 在线 / Kokoro 本地，都在子进程 |
 | `50` | [词典与翻译](./docs/modules/50-dictionary/README.md) | 4 个词典源、5 个翻译源 |
@@ -75,9 +74,7 @@ node --test --test-name-pattern "gloss" test/  # 单用例
 8. **文案有两处**：界面文案在 `client.js` 的 `DICT`，插件列表文案在 `locale/*.json`，key 两端必须一致。
 9. **测试必须绿**，而且新逻辑要有一条「回退它就变红」的用例；只跑 jsdom 不算验证过浏览器。
 10. **改代码必须改文档**：本文件保持目录地位，细节写进对应小模块文档。
-11. **录音的解码在浏览器、识别在子进程**：宿主没有 `AudioContext`，也不能依赖 ffmpeg；面板解成 16 kHz 单声道再上传，`asr-worker.mjs` 只吃 PCM。原始录音按字节留档（播放的就是用户选的那个文件），PCM 识别完即删。
-12. **原声时间由面板算**：宿主只回词级时间，`alignSentences` 与朗读共用同一份断句；文本一改 `sync` 置 `null`、只留合成——错位的同步比没有更糟。录音进条目时是 `audio` + `sync` 两个字段，`mergeStore` 按 `updatedAt` 整条合并即可。
-13. **本地引擎是可选的 peer**：`kokoro-js` 只能待在 `peerDependencies` + `peerDependenciesMeta.optional`，不能回到 `dependencies`，也不能放 `optionalDependencies`（后者仍会被默认安装）。它带入的 `onnxruntime-node` 在 CUDA 13 上装不上，默认安装必须只有 `msedge-tts`；缺引擎时 worker 回 `engine-missing`；用户点「下载」时由 `host/engine.js` 确认后按需安装（`test/install.test.mjs` 与 `host.test.mjs` 守着）。卸载由 `host/uninstall.js` 事后收走 `models/` 与 `kokoro-js`，库/来源/词典设置必须保留。
+11. **本地引擎是可选的 peer**：`kokoro-js` 只能待在 `peerDependencies` + `peerDependenciesMeta.optional`，不能回到 `dependencies`，也不能放 `optionalDependencies`（后者仍会被默认安装）。它带入的 `onnxruntime-node` 在 CUDA 13 上装不上，默认安装必须只有 `msedge-tts`；缺引擎时 worker 回 `engine-missing`；用户点「下载」时由 `host/engine.js` 确认后按需安装（`test/install.test.mjs` 与 `host.test.mjs` 守着）。卸载由 `host/uninstall.js` 事后收走 `models/` 与 `kokoro-js`，库/来源/词典设置必须保留。
 
 ## 一次改动的流程
 

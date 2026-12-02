@@ -10,10 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { internals } from './harness.mjs'
 
-const {
-  splitSentences, parseDialogue, titleFor, wordsOf, normalizeWord, hashText, buildTimings, mergeStates,
-  alignSentences, snapStarts, toSamples, toInt16, formatClock,
-} = internals
+const { splitSentences, parseDialogue, titleFor, wordsOf, normalizeWord, hashText, buildTimings, mergeStates } = internals
 
 test('sentences split on their own punctuation', () => {
   assert.deepEqual(splitSentences('One. Two! Three?'), ['One.', 'Two!', 'Three?'])
@@ -183,62 +180,4 @@ test('a deleted dialogue stays deleted', () => {
   const local = { items: [{ id: 'doc-1', updatedAt: 10 }, { id: 'doc-2', updatedAt: 5 }] }
   const host = { items: [{ id: 'doc-1', updatedAt: 10 }], removed: [{ kind: 'item', id: 'doc-1', at: 20 }] }
   assert.deepEqual(mergeStates(local, host).items.map((item) => item.id), ['doc-2'])
-})
-
-test('a recording decoded at 44.1 kHz is resampled to the 16 kHz recognition wants', () => {
-  // Two seconds at 44.1 kHz becomes two seconds at 16 kHz: the same duration,
-  // a third of the samples, and the waveform's shape survives.
-  const input = new Float32Array(44100 * 2)
-  for (let index = 0; index < input.length; index += 1) input[index] = Math.sin((index / 44100) * 2 * Math.PI * 5)
-  const output = toSamples([input], 44100)
-  assert.equal(output.length, 32000, '2 s at 16 kHz')
-  const rms = Math.sqrt(output.reduce((sum, value) => sum + value * value, 0) / output.length)
-  assert.ok(rms > 0.6, `the tone survived resampling (rms ${rms.toFixed(2)})`)
-  assert.equal(toSamples([input], 16000).length, input.length, '16 kHz input is left alone')
-})
-
-test('samples become whole 16-bit numbers, clipped instead of wrapped', () => {
-  const pcm = toInt16(new Float32Array([0, 0.5, -0.5, 2, -2]))
-  assert.deepEqual([...pcm], [0, 16384, -16384, 32767, -32768])
-})
-
-test('sentence times come from the words the recogniser placed', () => {
-  const sentences = parseDialogue('They revive it. The dream returns.', 'article').sentences
-  const words = [
-    { text: 'They', start: 0, end: 300 }, { text: 'revive', start: 300, end: 700 },
-    { text: 'it.', start: 700, end: 1000 }, { text: 'The', start: 1400, end: 1600 },
-    { text: 'dream', start: 1600, end: 2000 }, { text: 'returns.', start: 2000, end: 2600 },
-  ]
-  assert.deepEqual(alignSentences(sentences, words), {
-    starts: [0, 1400],
-    ends: [1000, 2600],
-  })
-})
-
-test('times that would put a sentence in the wrong place are refused', () => {
-  const sentences = parseDialogue('They revive it. The dream returns.', 'article').sentences
-  // The recogniser heard something else: no guess is better than a wrong one.
-  assert.equal(alignSentences(sentences, [{ text: 'Goodbye', start: 0, end: 400 }]), null)
-  // Times running backwards are equally unusable.
-  assert.equal(alignSentences(sentences, [
-    { text: 'They', start: 900, end: 1000 }, { text: 'revive', start: 1000, end: 1100 },
-    { text: 'it.', start: 1100, end: 1200 }, { text: 'The', start: 100, end: 200 },
-    { text: 'dream', start: 200, end: 300 }, { text: 'returns.', start: 300, end: 400 },
-  ]), null)
-})
-
-test('a duration reads as minutes and seconds', () => {
-  assert.equal(formatClock(0), '0:00')
-  assert.equal(formatClock(67000), '1:07')
-  assert.equal(formatClock(3600000), '60:00')
-})
-
-test('a sentence start is moved onto the pause where the speaker resumed', () => {
-  // 1850 ms is 290 ms from the pause at 1560, and 1350 from the one at 100.
-  assert.deepEqual(snapStarts([0, 1850], [100, 1560]), [0, 1560])
-  // Too far from any pause: the estimate stands rather than snapping to noise.
-  assert.deepEqual(snapStarts([0, 9000], [100, 1560]), [0, 9000])
-  // Snapping never lets one sentence start at or before the one in front of it.
-  assert.deepEqual(snapStarts([0, 2000], [1500, 1560]), [0, 1560])
-  assert.deepEqual(snapStarts([0, 2000], []), [0, 2000], 'no pauses, no changes')
 })

@@ -3,12 +3,10 @@
  *
  * The library, the speech sources and the dictionary settings are user data: a
  * reader who removes the plugin to try something else must find every word back
- * on reinstall. The local model (113 MB), the imported recordings the reader
- * kept, and the engine packages the plugin installed on demand
- * (`pnpm add kokoro-js`, about 120 MB) are neither — they are rebuildable or
- * re-importable, and leaving them behind means "remove the plugin" frees
- * nothing. The transcript of an imported dialogue is part of the library, so
- * the words survive even when its recording does not.
+ * on reinstall. The local model (113 MB) and the engine packages the plugin
+ * installed on demand (`pnpm add kokoro-js`, about 120 MB) are neither — they
+ * are rebuildable, and leaving them behind means "remove the plugin" frees
+ * nothing.
  *
  * DSH has no uninstall hook: `plugin_manager` removes a bundle with
  * `pnpm remove`, which deletes the package and runs no script of it (pnpm only
@@ -22,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { audioDir, importDir, modelDir } from './constants.js';
+import { modelDir } from './constants.js';
 import { engineRoot } from './engine.js';
 
 /** The installed package directory: one level above `host/`. */
@@ -58,24 +56,6 @@ export function removeModels(directory = modelDir()) {
 }
 
 /**
- * Delete the recordings imported from audio, and anything half-received.
- *
- * Only the media goes: the transcripts live in the library and stay.
- * @param {string} directory - where recordings are kept.
- * @param {string} staging - where half-received imports are kept.
- * @returns {boolean} whether anything was there to delete.
- */
-export function removeAudio(directory = audioDir(), staging = importDir()) {
-  let removed = false;
-  for (const target of [directory, staging]) {
-    if (!existsSync(target)) continue;
-    rmSync(target, { recursive: true, force: true });
-    removed = true;
-  }
-  return removed;
-}
-
-/**
  * Take the engine packages back out of the profile.
  * @param {string} root - the directory the engine was installed into.
  * @returns {Promise<boolean>} whether a removal ran and succeeded.
@@ -104,9 +84,8 @@ export function removeEngine(root = engineRoot()) {
  */
 export async function reapNow(options = {}) {
   const models = removeModels(options.models ?? modelDir());
-  const audio = removeAudio(options.audio ?? audioDir());
   const engine = await removeEngine(options.root ?? engineRoot());
-  return { models, audio, engine };
+  return { models, engine };
 }
 
 /**
