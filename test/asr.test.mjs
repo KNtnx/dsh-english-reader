@@ -32,6 +32,9 @@ const FAKE_WORDS = [
   { text: 'it.', start: 620, end: 900 },
 ]
 
+/** Where the fake speaker stopped for breath. */
+const FAKE_PAUSES = [120, 1560]
+
 /** Open one import and push both streams through, as the panel does. */
 async function receive(overrides = {}) {
   const started = await asr.startImport({
@@ -83,12 +86,13 @@ test('chunks have to arrive in order and within the declared size', async () => 
 
 test('one import turns into a transcript, a stored recording and a deleted PCM', async () => {
   const { id, original } = await receive()
-  const state = await asr.finishImport(id, async () => ({ text: 'They revive it.', words: FAKE_WORDS }))
+  const state = await asr.finishImport(id, async () => ({ text: 'They revive it.', words: FAKE_WORDS, pauses: FAKE_PAUSES }))
   assert.equal(state.state, 'transcribing', 'finishing returns before the model does')
   await asr.waitForJob?.(id)
   const done = await waitFor(id, 'done')
   assert.equal(done.text, 'They revive it.')
   assert.deepEqual(done.words, FAKE_WORDS)
+  assert.deepEqual(done.pauses, FAKE_PAUSES, 'the pauses travel with the words')
   assert.equal(done.audio.file, `${id}.mp3`)
   assert.equal(done.audio.durationMs, 100)
   const stored = await readFile(join(constants.audioDir(), done.audio.file))
@@ -153,3 +157,30 @@ async function waitFor(id, state, timeout = 2000) {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
+
+test('a segment is spread over its span by word length', async () => {
+  const words = await import('../host/asr-words.js')
+  const output = { chunks: [{ text: 'They revive it.', timestamp: [0, 3] }] }
+  const spread = words.wordsFromChunks(output)
+  assert.deepEqual(spread.map((word) => word.text), ['They', 'revive', 'it.'])
+  assert.equal(spread[0].start, 0)
+  assert.equal(spread[2].end, 3000, 'the segment ends where the model said it did')
+  for (let index = 1; index < spread.length; index += 1) {
+    assert.ok(spread[index].start >= spread[index - 1].start, 'times never run backwards')
+  }
+})
+
+test('pauses are found where the audio goes quiet', async () => {
+  const words = await import('../host/asr-words.js')
+  // 0.6 s of tone, silence, then tone again: one pause in the middle.
+  const rate = 16000
+  const samples = new Float32Array(rate * 2.4)
+  for (let index = 0; index < rate * 0.6; index += 1) {
+    samples[index] = Math.sin(index / 8) * 0.3
+    samples[rate * 1.4 + index] = Math.sin(index / 8) * 0.3
+  }
+  const pauses = words.pauseTimes(samples, rate)
+  assert.equal(pauses.length, 1, `one gap, got ${pauses.length}: ${pauses.join(', ')}`)
+  assert.ok(pauses[0] >= 550 && pauses[0] <= 1500, `the pause sits in the silent stretch (${pauses[0]} ms)`)
+  assert.deepEqual(words.pauseTimes(new Float32Array(0), rate), [], 'no audio, no pauses')
+})

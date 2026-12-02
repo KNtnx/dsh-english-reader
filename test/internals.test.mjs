@@ -12,7 +12,7 @@ import { internals } from './harness.mjs'
 
 const {
   splitSentences, parseDialogue, titleFor, wordsOf, normalizeWord, hashText, buildTimings, mergeStates,
-  alignSentences, toSamples, toInt16, formatClock,
+  alignSentences, snapStarts, toSamples, toInt16, formatClock,
 } = internals
 
 test('sentences split on their own punctuation', () => {
@@ -231,4 +231,14 @@ test('a duration reads as minutes and seconds', () => {
   assert.equal(formatClock(0), '0:00')
   assert.equal(formatClock(67000), '1:07')
   assert.equal(formatClock(3600000), '60:00')
+})
+
+test('a sentence start is moved onto the pause where the speaker resumed', () => {
+  // 1850 ms is 290 ms from the pause at 1560, and 1350 from the one at 100.
+  assert.deepEqual(snapStarts([0, 1850], [100, 1560]), [0, 1560])
+  // Too far from any pause: the estimate stands rather than snapping to noise.
+  assert.deepEqual(snapStarts([0, 9000], [100, 1560]), [0, 9000])
+  // Snapping never lets one sentence start at or before the one in front of it.
+  assert.deepEqual(snapStarts([0, 2000], [1500, 1560]), [0, 1560])
+  assert.deepEqual(snapStarts([0, 2000], []), [0, 2000], 'no pauses, no changes')
 })

@@ -127,6 +127,7 @@ export async function startImport(draft) {
     code: '',
     text: '',
     words: [],
+    pauses: [],
     samples: 0,
     updatedAt: Date.now(),
   };
@@ -196,6 +197,7 @@ function publicJob(job) {
       ? {
         text: job.text,
         words: job.words,
+        pauses: job.pauses,
         audio: { file: `${job.id}.${job.ext}`, name: job.name, bytes: job.received.original, durationMs: job.durationMs },
       }
       : {}),
@@ -208,7 +210,7 @@ function publicJob(job) {
  * Recognition runs in the background: the panel polls the status route, so a
  * twenty-minute file does not hold an HTTP request open for twenty minutes.
  * @param {string} id - the import.
- * @param {(job: any) => Promise<{text: string, words: any[]}>} [run] - the recogniser, injectable for tests.
+ * @param {(job: any) => Promise<{text: string, words: any[], pauses?: number[]}>} [run] - the recogniser, injectable for tests.
  * @returns {Promise<{state: string}>} the state right after the call.
  */
 export async function finishImport(id, run = recognize) {
@@ -227,7 +229,7 @@ export async function finishImport(id, run = recognize) {
 /**
  * Run the recogniser and fold the answer into the job.
  * @param {any} job - the import being transcribed.
- * @param {(job: any) => Promise<{text: string, words: any[]}>} run - the recogniser.
+ * @param {(job: any) => Promise<{text: string, words: any[], pauses?: number[]}>} run - the recogniser.
  */
 async function transcribe(job, run) {
   let failure = null;
@@ -235,6 +237,7 @@ async function transcribe(job, run) {
     const result = await run(job);
     job.text = String(result?.text ?? '').trim();
     job.words = Array.isArray(result?.words) ? result.words : [];
+    job.pauses = Array.isArray(result?.pauses) ? result.pauses : [];
     if (job.text === '') throw new ImportError('audio', 'no English speech was found in this recording');
   } catch (error) {
     failure = error;
@@ -362,7 +365,7 @@ export function stopWorker(reason = 'idle') {
 /**
  * Ask the worker to transcribe one job's PCM.
  * @param {any} job - the import to recognise.
- * @returns {Promise<{text: string, words: any[]}>} the transcript.
+ * @returns {Promise<{text: string, words: any[], pauses?: number[]}>} the transcript.
  */
 async function recognize(job) {
   if (busy) throw new ImportError('model', 'another recording is still being transcribed');
@@ -395,7 +398,11 @@ async function recognize(job) {
   // One worker, one job: keep the model warm for a moment, then let it go.
   idleTimer = setTimeout(() => stopWorker('idle'), IDLE_EXIT_MS);
   idleTimer.unref?.();
-  return { text: String(answer.text ?? ''), words: Array.isArray(answer.words) ? answer.words : [] };
+  return {
+    text: String(answer.text ?? ''),
+    words: Array.isArray(answer.words) ? answer.words : [],
+    pauses: Array.isArray(answer.pauses) ? answer.pauses : [],
+  };
 }
 
 /**

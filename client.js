@@ -927,6 +927,38 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Move each sentence start onto the nearest pause.
+     *
+     * The recogniser's own word times are spread over a segment by length, so a
+     * sentence can start a second early or late; the pauses in the audio say
+     * where the speaker actually resumed. Two sentences never cross.
+     * @param {number[]} starts - starts from `alignSentences`, in ms.
+     * @param {number[]} pauses - pause midpoints from the host.
+     * @returns {number[]} the same list, closer to the speech.
+     */
+    function snapStarts(starts, pauses) {
+      const list = (Array.isArray(starts) ? starts : []).map((value) => Math.max(0, Math.round(Number(value) || 0)))
+      const points = (Array.isArray(pauses) ? pauses : [])
+        .filter((value) => Number.isFinite(value)).sort((left, right) => left - right)
+      if (list.length === 0 || points.length === 0) return list
+      const out = []
+      for (let index = 0; index < list.length; index += 1) {
+        let value = list[index]
+        if (index > 0) {
+          let best = value
+          let distance = 1200
+          for (const pause of points) {
+            const gap = Math.abs(pause - value)
+            if (gap < distance) { distance = gap; best = pause }
+          }
+          value = Math.max(best, out[index - 1] + 1)
+        }
+        out.push(value)
+      }
+      return out
+    }
+
+    /**
      * When each sentence is spoken in the recording.
      *
      * The recogniser reports a time per word and the reader splits the text
@@ -4273,7 +4305,11 @@ function sameLibrary(left, right) {
             if (status.state === 'done') {
               const text = String(status.text ?? '').trim()
               setDraft((current) => (current.trim() === '' ? text : `${current.trim()}\n${text}`))
-              setPendingAudio({ audio: status.audio ?? null, words: Array.isArray(status.words) ? status.words : [] })
+              setPendingAudio({
+                audio: status.audio ?? null,
+                words: Array.isArray(status.words) ? status.words : [],
+                pauses: Array.isArray(status.pauses) ? status.pauses : [],
+              })
               setImporting({
                 phase: 'done', pct: 100, seconds: 0,
                 sentences: parseDialogue(text, 'auto').sentences.length,
@@ -4385,8 +4421,9 @@ function sameLibrary(left, right) {
         const recording = existing?.audio ?? pendingAudio?.audio ?? null
         // Sentence times only mean something while the text is untouched. An
         // edit drops them, and the dialogue plays through the engine instead.
+        const aligned = existing === null ? alignSentences(parsed.sentences, pendingAudio?.words ?? []) : null
         const sync = existing === null
-          ? alignSentences(parsed.sentences, pendingAudio?.words ?? [])
+          ? (aligned === null ? null : { starts: snapStarts(aligned.starts, pendingAudio?.pauses ?? []), ends: aligned.ends })
           : sameText ? existing.sync ?? null : null
         const next = existing === null
           ? [{
@@ -5543,7 +5580,7 @@ function sameLibrary(left, right) {
       internals: {
         parseDialogue, splitSentences, hashText, titleFor, EDGE_VOICES, LOCAL_VOICES, SPEEDS, DICT,
         buildTimings, wordsOf, normalizeWord, mergeStates, sameLibrary, sync: SYNC,
-        alignSentences, toSamples, toInt16, formatClock, audioUrl,
+        alignSentences, snapStarts, toSamples, toInt16, formatClock, audioUrl,
       },
 
       /**

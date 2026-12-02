@@ -62,7 +62,7 @@ test('a recording is imported, transcribed into the draft, and saved with its au
 
     const saved = api.host.store.items[0]
     assert.equal(saved.audio.file, 'import1.mp3', 'the dialogue keeps its recording')
-    assert.deepEqual(saved.sync.starts, [0, 1400], 'sentence times come from the recogniser')
+    assert.deepEqual(saved.sync.starts, [0, 1560], 'a start snaps to the pause the speaker left')
     assert.deepEqual(saved.sync.ends, [1000, 2600])
 
     await api.click(api.q('button.er-glyph[title="Library"]'))

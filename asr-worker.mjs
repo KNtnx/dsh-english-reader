@@ -24,6 +24,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { pauseTimes, wordsFromChunks } from './host/asr-words.js'
 
 const MODEL_ID = process.env.ER_ASR_MODEL ?? 'onnx-community/whisper-base.en'
 const MODEL_DTYPE = process.env.ER_ASR_DTYPE ?? 'q8'
@@ -117,30 +118,6 @@ async function readPcm(path) {
 }
 
 /**
- * Turn one recognition result into the word list the panel aligns against.
- *
- * Whisper reports one chunk per word when asked for word timestamps, and one
- * chunk per segment otherwise. Both carry `{text, timestamp:[start,end]}`; a
- * missing start is left out rather than guessed.
- * @param {any} output - the pipeline result.
- * @returns {Array<{text: string, start: number, end: number}>} words in order.
- */
-function wordsOf(output) {
-  const chunks = Array.isArray(output?.chunks) ? output.chunks : []
-  const words = []
-  for (const chunk of chunks) {
-    const text = String(chunk?.text ?? '').trim()
-    if (text === '') continue
-    const span = Array.isArray(chunk?.timestamp) ? chunk.timestamp : []
-    const start = Number(span[0])
-    const end = Number(span[1])
-    if (!Number.isFinite(start)) continue
-    words.push({ text, start: Math.round(start * 1000), end: Math.round((Number.isFinite(end) ? end : start) * 1000) })
-  }
-  return words
-}
-
-/**
  * Transcribe one request.
  * @param {{pcm: string, sampleRate?: number}} request - where the audio is.
  * @returns {Promise<{text: string, words: any[], durationMs: number}>} the transcript.
@@ -154,16 +131,25 @@ async function transcribe(request) {
   emit({ event: 'phase', phase: 'transcribing' })
   // 30 s windows with 5 s of overlap: Whisper's own segmentation, which is what
   // keeps a sentence from being cut at a window edge.
+  //
+  // `language` and `task` are deliberately absent: this is an English-only
+  // model, and passing either makes the generation config refuse the call.
+  // `return_timestamps: 'word'` is absent too: the ONNX export carries no cross
+  // attentions, so word timestamps are impossible here — segments plus the
+  // audio's own pauses are what the panel aligns against.
   const output = await model(samples, {
     chunk_length_s: 30,
     stride_length_s: 5,
-    return_timestamps: 'word',
-    language: 'en',
-    task: 'transcribe',
+    return_timestamps: true,
   })
   const text = String(output?.text ?? '').trim()
   if (text === '') throw new Coded('audio', 'no English speech was found in this recording')
-  return { text, words: wordsOf(output), durationMs: Math.round((samples.length / sampleRate) * 1000) }
+  return {
+    text,
+    words: wordsFromChunks(output),
+    pauses: pauseTimes(samples, sampleRate),
+    durationMs: Math.round((samples.length / sampleRate) * 1000),
+  }
 }
 
 /** @param {any} request - one decoded request line. */
