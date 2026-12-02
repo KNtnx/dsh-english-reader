@@ -4382,10 +4382,17 @@ function sameLibrary(left, right) {
         }
         if (view !== 'reader') return
         const tag = event.target?.tagName ?? ''
-        if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || event.target?.isContentEditable === true) return
         if (event.key === ' ') {
-          if (tag === 'BUTTON') return
+          // A card or dialog is its own keyboard context: its buttons keep Space.
+          if (card !== null || settingsOpen || addOpen || enginePrompt) return
+          // Space is play/pause wherever the focus sits in the reading view, so it
+          // has to be swallowed before a focused button is reached: the browser
+          // answers Space with that button's click, and a sentence row's click
+          // re-reads its sentence — which reads as "Space restarts instead of
+          // pausing". Holding the key must not flap the transport either.
           event.preventDefault()
+          if (event.repeat) return
           toggle()
           return
         }
@@ -4394,7 +4401,7 @@ function sameLibrary(left, right) {
           event.preventDefault()
           if (stateRef.current.index + 1 < stateRef.current.sentences.length) step(1)
         }
-      }, [view, step, toggle, settingsOpen, addOpen, card])
+      }, [view, step, toggle, settingsOpen, addOpen, enginePrompt, card])
 
       const voiceLabel = (slot) => voices.find((voice) => voice.id === (slot === 1 ? voiceB : voiceA))?.label ?? ''
 

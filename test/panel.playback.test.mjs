@@ -155,3 +155,65 @@ test('the page follows the reading line until the switch is turned off', async (
     await api.unmount()
   }
 })
+
+// --------------------------------------------------------------- the keyboard
+// Space is the transport. The bug it replaced: a focused <button> answers Space
+// with its own click, and the sentence rows are buttons — so Space on a row
+// re-read that sentence and looked like "restart instead of pause".
+
+test('space pauses when the focus is on a sentence row', async () => {
+  const api = await launchPanel({ state: FIXTURE_STATE })
+  try {
+    await api.click(playButton(api))
+    await api.waitFor(() => playButton(api)?.getAttribute('aria-label') === 'Pause', { label: 'playback to start' })
+    const row = api.q('.er-passage[aria-current="true"]')
+    row.focus()
+    const asked = ttsCalls(api).length
+    const allowed = await api.key(row, ' ')
+    assert.equal(allowed, false, 'the focused row never receives Space as a click')
+    assert.equal(playButton(api)?.getAttribute('aria-label'), 'Play', 'Space paused the reader')
+    assert.equal(ttsCalls(api).length, asked, 'the sentence was not synthesized again')
+  } finally {
+    await api.unmount()
+  }
+})
+
+test('space on the play button pauses once, not twice', async () => {
+  const api = await launchPanel({ state: FIXTURE_STATE })
+  try {
+    await api.click(playButton(api))
+    await api.waitFor(() => playButton(api)?.getAttribute('aria-label') === 'Pause', { label: 'playback to start' })
+    const allowed = await api.key(playButton(api), ' ')
+    assert.equal(allowed, false, 'the panel owns Space, so the button is not also clicked by the browser')
+    assert.equal(playButton(api)?.getAttribute('aria-label'), 'Play', 'one press, one pause')
+  } finally {
+    await api.unmount()
+  }
+})
+
+test('holding space does not flip the transport back and forth', async () => {
+  const api = await launchPanel({ state: FIXTURE_STATE })
+  try {
+    await api.click(playButton(api))
+    await api.waitFor(() => playButton(api)?.getAttribute('aria-label') === 'Pause', { label: 'playback to start' })
+    const allowed = await api.key(api.q('.er-passage[aria-current="true"]'), ' ', { repeat: true })
+    assert.equal(allowed, false, 'a repeated Space is still swallowed')
+    assert.equal(playButton(api)?.getAttribute('aria-label'), 'Pause', 'the repeat did not pause mid-hold')
+  } finally {
+    await api.unmount()
+  }
+})
+
+test('an open settings card keeps Space for its own buttons', async () => {
+  const api = await launchPanel({ state: FIXTURE_STATE })
+  try {
+    await api.click(api.q('.er-capsule'))
+    const close = api.qa('.er-card button').find((node) => node.getAttribute('aria-label') === 'Close')
+    assert.ok(close !== undefined, 'the settings card has a close button')
+    const allowed = await api.key(close, ' ')
+    assert.equal(allowed, true, 'the panel did not take Space away from the card')
+    assert.equal(playButton(api)?.getAttribute('aria-label'), 'Play', 'and playback stayed off')
+  } finally {
+    await api.unmount()
+  }
+})

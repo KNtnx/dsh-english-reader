@@ -6,7 +6,7 @@
 
 一个 DSH 插件，装起来以后在右侧栏给中文用户朗读英文文章/对话，并带一个可共享的单词库。它由**两个半边**组成，写同一份数据：
 
-- **浏览器半边** `client.js`（4,853 行，单 `__ModuleLoader__` 工厂，无构建步骤）；
+- **浏览器半边** `client.js`（5,081 行，单 `__ModuleLoader__` 工厂，无构建步骤）；
 - **宿主半边** `index.js` → `host/*.js`（16 条 HTTP 路由 + 一个模型工具 + 一个语音子进程 `worker.mjs`）。
 
 三处入口：右侧栏页签、左侧栏整页视图、输入框上方的小按钮。用户数据在宿主 `$DSH_HOME/dsh-english-reader/library.json`，界面状态在本机 `localStorage`。
@@ -15,7 +15,7 @@
 
 ```bash
 npm install                                    # react / react-dom / jsdom
-timeout 300 node --test test/                  # 全量，约 3 秒，150 项
+timeout 300 node --test test/                  # 全量，约 4 秒，155 项
 node --test test/panel.dict.test.mjs           # 单文件
 node --test --test-name-pattern "gloss" test/  # 单用例
 ```

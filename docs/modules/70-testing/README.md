@@ -39,10 +39,10 @@
 | 静态契约 | `copy`(6)、`views`(1)、`scope`(1)，加 `host.test` 里两条契约用例 | 10 |
 | 纯逻辑 | `internals`(18) | 18 |
 | 宿主路由与工具 | `host`(26，另有 2 条记在上一行)、`tool`(20) | 46 |
-| 面板交互 | `smoke`(11)、`dict`(19)、`translate`(4)、`playback`(7)、`settings`(7)、`folders`(7)、`sync`(5) | 60 |
-| 合计 | | **143** |
+| 面板交互 | `smoke`(11)、`dict`(19)、`translate`(4)、`playback`(11)、`settings`(7)、`folders`(7)、`sync`(5) | 64 |
+| 合计 | | **147** |
 
-上表是 143 项代码用例的来源；`test/docs.test.mjs` 的 8 条只查文档，跑全量时合计 151 项。
+上表是 147 项代码用例的来源；`test/docs.test.mjs` 的 8 条只查文档，跑全量时合计 155 项。
 
 为什么这么分：越便宜、越靠前的层先跑——安装契约只读清单并空目录起一次 worker，静态扫描不执行代码，纯逻辑不建 DOM，宿主路由是 URL 上的纯函数，面板最贵但也最接近用户。前几层出问题时定位只要看一个函数；面板层出问题时它证明的是「用户那个动作」。
 
@@ -61,7 +61,7 @@ node --test test/
 
 ```bash
 npm install                                   # 一次性：react / react-dom / jsdom
-timeout 300 node --test test/                 # 全量，约 3 秒，150 项
+timeout 300 node --test test/                 # 全量，约 4 秒，155 项
 node --test test/panel.dict.test.mjs          # 单文件
 node --test --test-name-pattern "gloss" test/ # 单用例
 node --test test/docs.test.mjs                # 只跑文档契约

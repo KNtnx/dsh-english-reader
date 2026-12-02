@@ -323,13 +323,23 @@ export async function launchPanel(options = {}) {
       })
       await api.settle()
     },
-    /** Press one key on an element, the way a user does. */
-    async key(node, key) {
+    /**
+     * Press one key on an element, the way a user does.
+     *
+     * Returns whether the browser default survived: the `dispatchEvent` result is
+     * `false` when the panel called `preventDefault`, which is exactly what stops a
+     * focused button from also firing the click the browser would give it.
+     */
+    async key(node, key, options = {}) {
       if (node === null || node === undefined) throw new Error('key: no node')
+      let allowed = true
       await act(async () => {
-        node.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        allowed = node.dispatchEvent(new window.KeyboardEvent('keydown', {
+          key, bubbles: true, cancelable: true, repeat: options.repeat === true,
+        }))
       })
       await api.settle()
+      return allowed
     },
     /** Pick one option of a native `<select>`, the way a user does. */
     async choose(node, value) {
