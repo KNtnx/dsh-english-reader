@@ -1,3 +1,8 @@
+> **Experimental branch.** The audio import and play-along-with-the-recording on this branch were judged
+> unusable: the transcription quality and the default transport both fell below the bar, and `main` went back
+> to 0.2.10. **Do not publish this to npm, and do not hand it to anyone to use.** It is kept for a possible
+> future attempt; the reasoning lives in `docs/modules/40-speech/asr.md`.
+
 <div align="center">
 
 <img src="icon.svg" width="64" alt="dsh-english-reader"/>

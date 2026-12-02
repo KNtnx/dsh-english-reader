@@ -1,3 +1,7 @@
+> **实验分支 / experimental branch.** 这个分支上的「导入音频 + 原声跟读」是一个未完成的尝试：
+> 识别质量与默认播放行为都达不到可用标准，`main` 已经回退到 0.2.10。**不要发布到 npm，
+> 也请不要装给别人用。** 保留它是为了以后可能重做（方向记录见 `docs/modules/40-speech/asr.md`）。
+
 <div align="center">
 
 <img src="icon.svg" width="64" alt="dsh-english-reader"/>
